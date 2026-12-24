@@ -1,0 +1,1404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Camera POV Unpredictable Boxing Trainer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #05070a;
+            color: #f1f5f9;
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+        }
+        .mono {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        canvas#povCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .glass-hud {
+            background: rgba(9, 12, 18, 0.74);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            box-shadow: 0 10px 35px rgba(0, 0, 0, 0.58);
+        }
+        .vignette {
+            background: radial-gradient(circle at 50% 42%, transparent 45%, rgba(3, 5, 8, 0.8) 100%);
+            pointer-events: none;
+        }
+        .tempo-active {
+            background: rgba(245, 158, 11, 0.24);
+            border-color: rgba(251, 191, 36, 0.65);
+            color: #fde68a;
+        }
+        input[type="range"] {
+            accent-color: #38bdf8;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen relative overflow-hidden bg-[#05070a]">
+
+    <!-- Atmospheric Vignette -->
+    <div class="vignette absolute inset-0 z-[5]"></div>
+
+    <!-- Top Telemetry & Session Bar (Zero Punch/Defense Buttons) -->
+    <header class="absolute top-0 left-0 right-0 z-20 p-2.5 sm:p-4 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+            <div class="glass-hud rounded-xl px-3 py-1.5 flex items-center gap-2">
+                <span id="status-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+                <span class="text-[11px] sm:text-xs font-extrabold tracking-wider uppercase text-white">Cam POV Trainer</span>
+                <span id="cam-badge" class="mono text-[9px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30">INIT</span>
+            </div>
+
+            <div class="glass-hud rounded-xl p-0.5 flex items-center gap-0.5">
+                <button onclick="setTempo('steady')" id="tempo-steady" class="rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer">Steady</button>
+                <button onclick="setTempo('unpredictable')" id="tempo-unpredictable" class="tempo-active rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-semibold border border-transparent cursor-pointer">Unpredictable</button>
+                <button onclick="setTempo('fight')" id="tempo-fight" class="rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer">Fight Pace</button>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-2 pointer-events-auto">
+            <div class="glass-hud rounded-xl px-3 py-1.5 flex items-center gap-3 sm:gap-4 mono text-[11px] sm:text-xs">
+                <button onclick="toggleRoundMode()" title="Toggle 3-Min Round / Endless" class="text-left cursor-pointer hover:opacity-80">
+                    <div class="text-[9px] text-slate-400 uppercase tracking-wider leading-none mb-0.5" id="hud-round-label">Round</div>
+                    <div class="font-bold text-white leading-none" id="hud-timer">03:00</div>
+                </button>
+                <div class="w-px h-6 bg-white/10"></div>
+                <div>
+                    <div class="text-[9px] text-slate-400 uppercase tracking-wider leading-none mb-0.5">Streak</div>
+                    <div class="font-bold text-emerald-400 leading-none" id="hud-streak">0</div>
+                </div>
+                <div class="w-px h-6 bg-white/10 hidden sm:block"></div>
+                <div class="hidden sm:block">
+                    <div class="text-[9px] text-slate-400 uppercase tracking-wider leading-none mb-0.5">Acc</div>
+                    <div class="font-bold text-sky-400 leading-none" id="hud-acc">100%</div>
+                </div>
+                <div class="w-px h-6 bg-white/10"></div>
+                <div>
+                    <div class="text-[9px] text-slate-400 uppercase tracking-wider leading-none mb-0.5">Avg</div>
+                    <div class="font-bold text-amber-400 leading-none" id="hud-avg">-- ms</div>
+                </div>
+            </div>
+
+            <button onclick="togglePlay()" id="btn-play" class="glass-hud rounded-xl px-3 py-2 text-xs font-bold text-white hover:border-white/25 cursor-pointer flex items-center gap-1.5">
+                <span id="play-icon">▶</span>
+                <span id="play-text" class="hidden sm:inline">Start</span>
+            </button>
+
+            <button onclick="toggleMute()" id="btn-mute" title="Toggle Audio" class="glass-hud rounded-xl px-2.5 py-2 text-xs font-bold text-slate-200 hover:border-white/25 cursor-pointer">
+                <span id="mute-icon">🔊</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Full-Viewport POV Canvas -->
+    <main class="w-full h-full relative">
+        <canvas id="povCanvas"></canvas>
+
+        <!-- Start / Permission / Fallback Overlay -->
+        <div id="start-overlay" class="absolute inset-0 z-20 flex items-center justify-center p-4">
+            <div class="glass-hud rounded-2xl px-6 py-5 text-center max-w-md w-full border border-white/15">
+                <div class="text-[11px] uppercase tracking-[0.22em] text-amber-400 font-bold mb-1">Zero-Button Webcam Tracking</div>
+                <h2 class="text-xl sm:text-2xl font-black text-white mb-2" id="overlay-title">Step Back. Hands Up.</h2>
+                <p class="text-xs text-slate-300 leading-relaxed mb-4" id="overlay-sub">
+                    Your webcam tracks left/right hand extensions (Jab, Cross, Hooks), head slips, ducks, and guard. No punch or defense buttons.
+                </p>
+                <div class="flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                    <button onclick="initCameraAndStart(false)" class="w-full sm:w-auto bg-red-600 hover:bg-red-500 text-white font-bold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-lg shadow-red-900/40 cursor-pointer">
+                        Enable Webcam & Start
+                    </button>
+                    <button onclick="initCameraAndStart(true)" class="w-full sm:w-auto bg-white/10 hover:bg-white/15 text-slate-200 font-semibold text-xs sm:text-sm px-4 py-2.5 rounded-xl border border-white/15 cursor-pointer">
+                        Hands-Free Demo (No-Cam Fallback)
+                    </button>
+                </div>
+                <p id="cam-error-msg" class="text-[11px] text-rose-400 mt-3 hidden"></p>
+            </div>
+        </div>
+    </main>
+
+    <!-- PiP Webcam Motion-Tracking Preview & Calibration Dock -->
+    <aside class="glass-hud rounded-2xl p-2.5 z-20 fixed bottom-3 right-3 sm:bottom-4 sm:right-4 w-[240px] sm:w-[276px]">
+        <div class="flex items-center justify-between mb-1.5">
+            <div class="flex items-center gap-1.5">
+                <span id="pip-dot" class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+                <span class="mono text-[10px] font-bold uppercase tracking-wider text-slate-200" id="pip-label">Motion PiP</span>
+            </div>
+            <span class="mono text-[10px] text-sky-300" id="detected-gesture">IDLE</span>
+        </div>
+
+        <div class="relative rounded-xl overflow-hidden bg-black border border-white/10 aspect-video">
+            <video id="webcamVideo" playsinline muted class="hidden"></video>
+            <canvas id="pipCanvas" class="w-full h-full block"></canvas>
+        </div>
+
+        <!-- Calibration & Sensitivity Controls -->
+        <div class="mt-2 space-y-1.5 text-[10px] mono text-slate-300">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-slate-400 shrink-0">Sensitivity</span>
+                <input id="sens-slider" type="range" min="0.4" max="2.2" step="0.1" value="1.0" class="w-full h-1.5 rounded-lg cursor-pointer">
+                <span id="sens-val" class="w-8 text-right text-sky-300">1.0x</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-slate-400 shrink-0">Smoothing</span>
+                <input id="smooth-slider" type="range" min="0.15" max="0.9" step="0.05" value="0.55" class="w-full h-1.5 rounded-lg cursor-pointer">
+                <span id="smooth-val" class="w-8 text-right text-sky-300">0.55</span>
+            </div>
+            <div class="flex items-center justify-between gap-1.5">
+                <button onclick="setTrackMode('balanced')" id="mode-balanced" class="flex-1 rounded-lg py-1 font-semibold bg-sky-500/25 border border-sky-400/50 text-sky-200 cursor-pointer">Balanced</button>
+                <button onclick="setTrackMode('precision')" id="mode-precision" class="flex-1 rounded-lg py-1 font-semibold bg-white/5 border border-white/10 text-slate-300 cursor-pointer">Precision</button>
+                <button onclick="setTrackMode('fast')" id="mode-fast" class="flex-1 rounded-lg py-1 font-semibold bg-white/5 border border-white/10 text-slate-300 cursor-pointer">Fast</button>
+            </div>
+            <div class="flex items-center justify-between gap-1.5 pt-0.5">
+                <button onclick="calibrateBaseline()" class="flex-1 bg-white/10 hover:bg-white/15 border border-white/10 rounded-lg py-1 font-semibold text-white cursor-pointer">
+                    Recalibrate Baseline
+                </button>
+                <button onclick="toggleFlowHeat()" id="btn-flow" class="px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 font-semibold cursor-pointer">
+                    Debug
+                </button>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Compact Gesture Legend (Read-Only Reference, No Buttons) -->
+    <footer class="glass-hud rounded-xl px-3 py-2 z-20 fixed bottom-3 left-3 sm:bottom-4 sm:left-4 hidden md:flex items-center gap-3 text-[10px] mono text-slate-300 pointer-events-none">
+        <span><strong class="text-amber-300">L/R Snap</strong> Jab/Cross</span>
+        <span class="text-white/15">|</span>
+        <span><strong class="text-amber-300">Arc</strong> Hook</span>
+        <span class="text-white/15">|</span>
+        <span><strong class="text-sky-300">A/D Head</strong> Slip</span>
+        <span class="text-white/15">|</span>
+        <span><strong class="text-sky-300">Drop</strong> Duck</span>
+        <span class="text-white/15">|</span>
+        <span><strong class="text-emerald-300">Both Up</strong> Guard</span>
+    </footer>
+
+    <script>
+        /**
+         * ============================================================================
+         * CAMERA POV UNPREDICTABLE BOXING TRAINER
+         * Zero-button webcam frame-differencing & optical-flow motion tracker
+         * paired with a 60fps POV coach canvas and Web Audio API synthesis.
+         * ============================================================================
+         */
+        const povCanvas = document.getElementById('povCanvas');
+        const ctx = povCanvas.getContext('2d');
+
+        const videoEl = document.getElementById('webcamVideo');
+        const pipCanvas = document.getElementById('pipCanvas');
+        const pipCtx = pipCanvas.getContext('2d');
+
+        // Processing buffer for fast frame-differencing + block optical flow
+        const PROC_W = 128;
+        const PROC_H = 96;
+        const procCanvas = document.createElement('canvas');
+        procCanvas.width = PROC_W;
+        procCanvas.height = PROC_H;
+        const procCtx = procCanvas.getContext('2d', { willReadFrequently: true });
+
+        // Adaptive Background Subtraction & Multi-Layer Tracker State
+        let bgModel = null; // Float32Array adaptive background luminance
+        let prevGray = null;
+        let fgMask = new Uint8Array(PROC_W * PROC_H);
+        let flowHeat = new Float32Array(PROC_W * PROC_H);
+        let cameraActive = false;
+        let fallbackDemoActive = false;
+        let showFlowHeat = true;
+        let sensitivity = 1.0;
+        let smoothingAlpha = 0.55;
+        let trackMode = 'balanced'; // 'balanced' | 'precision' | 'fast'
+
+        const tracker = {
+            // Anchored baseline (head/torso reference)
+            baseHeadX: 0.5,
+            baseHeadY: 0.40,
+            baseArea: 0.14,
+            // Smoothed kinematics
+            headX: 0.5,
+            headY: 0.40,
+            prevHeadX: 0.5,
+            prevHeadY: 0.40,
+            torsoY: 0.62,
+            bbox: { minX: 0.35, maxX: 0.65, minY: 0.25, maxY: 0.85, area: 0.14 },
+            // Hand clusters in mirrored coordinates
+            leftHand: { x: 0.26, y: 0.58, vx: 0, vy: 0, radial: 0, energy: 0, trail: [] },
+            rightHand: { x: 0.74, y: 0.58, vx: 0, vy: 0, radial: 0, energy: 0, trail: [] },
+            // Debounce & confidence scoring
+            candidateAction: null,
+            candidateFrames: 0,
+            confidence: 0,
+            lastConfidence: 0,
+            cooldown: 0,
+            warmupFrames: 0
+        };
+
+        let gestureCooldown = 0;
+        let currentGestureLabel = 'IDLE';
+
+        // Per-zone motion history for hook arc detection
+        const zoneHist = { left: [], right: [] };
+
+        // HUD DOM refs
+        const hudTimer = document.getElementById('hud-timer');
+        const hudRoundLabel = document.getElementById('hud-round-label');
+        const hudStreak = document.getElementById('hud-streak');
+        const hudAcc = document.getElementById('hud-acc');
+        const hudAvg = document.getElementById('hud-avg');
+        const statusDot = document.getElementById('status-dot');
+        const camBadge = document.getElementById('cam-badge');
+        const pipDot = document.getElementById('pip-dot');
+        const pipLabel = document.getElementById('pip-label');
+        const detectedGestureEl = document.getElementById('detected-gesture');
+        const playIcon = document.getElementById('play-icon');
+        const playText = document.getElementById('play-text');
+        const muteIcon = document.getElementById('mute-icon');
+        const startOverlay = document.getElementById('start-overlay');
+        const overlayTitle = document.getElementById('overlay-title');
+        const overlaySub = document.getElementById('overlay-sub');
+        const camErrorMsg = document.getElementById('cam-error-msg');
+        const sensSlider = document.getElementById('sens-slider');
+        const sensVal = document.getElementById('sens-val');
+        const smoothSlider = document.getElementById('smooth-slider');
+        const smoothVal = document.getElementById('smooth-val');
+
+        sensSlider.addEventListener('input', () => {
+            sensitivity = parseFloat(sensSlider.value) || 1.0;
+            sensVal.textContent = `${sensitivity.toFixed(1)}x`;
+        });
+        smoothSlider.addEventListener('input', () => {
+            smoothingAlpha = parseFloat(smoothSlider.value) || 0.55;
+            smoothVal.textContent = smoothingAlpha.toFixed(2);
+        });
+
+        function setTrackMode(mode) {
+            trackMode = mode;
+            ['balanced', 'precision', 'fast'].forEach(m => {
+                const el = document.getElementById('mode-' + m);
+                if (!el) return;
+                el.className = (m === mode)
+                    ? 'flex-1 rounded-lg py-1 font-semibold bg-sky-500/25 border border-sky-400/50 text-sky-200 cursor-pointer'
+                    : 'flex-1 rounded-lg py-1 font-semibold bg-white/5 border border-white/10 text-slate-300 cursor-pointer';
+            });
+        }
+
+        // ----------------------------------------------------------------------------
+        // SESSION & TELEMETRY STATE
+        // ----------------------------------------------------------------------------
+        const TEMPO = {
+            steady: {
+                minGap: 1.0, maxGap: 1.5, mittWindow: 1.35,
+                attackTelegraph: 0.62, attackFlight: 0.4,
+                feintChance: 0.08, attackChance: 0.24, comboChance: 0.22, rangeAmp: 0.05
+            },
+            unpredictable: {
+                minGap: 0.52, maxGap: 1.25, mittWindow: 1.02,
+                attackTelegraph: 0.48, attackFlight: 0.32,
+                feintChance: 0.2, attackChance: 0.32, comboChance: 0.4, rangeAmp: 0.09
+            },
+            fight: {
+                minGap: 0.36, maxGap: 0.88, mittWindow: 0.82,
+                attackTelegraph: 0.38, attackFlight: 0.26,
+                feintChance: 0.26, attackChance: 0.38, comboChance: 0.55, rangeAmp: 0.12
+            }
+        };
+
+        let tempoKey = 'unpredictable';
+        let isRunning = false;
+        let roundMode = true;
+        let roundTimeLeft = 180;
+        let elapsedTime = 0;
+
+        let streak = 0, hits = 0, misses = 0;
+        let reactionTimes = [];
+
+        let hitstop = 0, camShake = 0, camShakeX = 0, camShakeY = 0;
+        let redFlash = 0, impactFlash = 0;
+
+        const user = {
+            punch: null, punchProgress: 0, punchDuration: 0.25, punchHitDone: false,
+            defense: null, defenseTimer: 0,
+            povX: 0, povY: 0, povTilt: 0, guardAmt: 0
+        };
+
+        const coach = {
+            range: 1.0, targetRange: 1.0, swayX: 0, swayTargetX: 0, stepTimer: 1.4,
+            breathPhase: 0, torsoRecoil: 0, torsoRecoilVel: 0, headRecoil: 0,
+            leftMittRecoil: 0, rightMittRecoil: 0,
+            eventType: null, eventTimer: 0, eventDuration: 0, eventSpawnTime: 0, eventResolved: false,
+            mittTarget: null, comboQueue: [], feintSide: 'left',
+            attackType: null, attackPhase: 'telegraph', nextActionTimer: 0.9
+        };
+
+        const dustMotes = Array.from({ length: 42 }, () => ({
+            x: Math.random(), y: Math.random() * 0.85,
+            r: 0.8 + Math.random() * 1.9,
+            speedY: -0.008 - Math.random() * 0.012,
+            driftX: (Math.random() - 0.5) * 0.01,
+            alpha: 0.12 + Math.random() * 0.28,
+            phase: Math.random() * Math.PI * 2
+        }));
+        let burstParticles = [];
+        let callouts = [];
+
+        const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+        const lerp = (a, b, t) => a + (b - a) * t;
+        const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+        const easeOutExpo = (t) => (t === 1 ? 1 : 1 - Math.pow(2, -10 * t));
+
+        function setTempo(t) {
+            tempoKey = t;
+            ['steady', 'unpredictable', 'fight'].forEach(k => {
+                document.getElementById('tempo-' + k).classList.toggle('tempo-active', k === t);
+            });
+        }
+
+        function toggleMute() {
+            muted = !muted;
+            muteIcon.textContent = muted ? '🔇' : '🔊';
+            if (!muted) getAudio();
+        }
+
+        function toggleRoundMode() {
+            roundMode = !roundMode;
+            hudRoundLabel.textContent = roundMode ? 'Round' : 'Endless';
+            if (roundMode) roundTimeLeft = 180;
+            updateHUD();
+        }
+
+        function toggleFlowHeat() {
+            showFlowHeat = !showFlowHeat;
+            const btn = document.getElementById('btn-flow');
+            btn.classList.toggle('bg-sky-500/20', showFlowHeat);
+            btn.classList.toggle('text-sky-200', showFlowHeat);
+        }
+
+        function calibrateBaseline() {
+            tracker.baseHeadX = tracker.headX;
+            tracker.baseHeadY = tracker.headY;
+            tracker.baseArea = Math.max(0.05, tracker.bbox.area);
+            tracker.candidateAction = null;
+            tracker.candidateFrames = 0;
+            addCallout('BASELINE CALIBRATED', '#38bdf8', -30 * unit);
+        }
+
+        function togglePlay() {
+            getAudio();
+            if (!isRunning) {
+                if (!cameraActive && !fallbackDemoActive) {
+                    initCameraAndStart(false);
+                    return;
+                }
+                if (roundMode && roundTimeLeft <= 0) {
+                    streak = 0; hits = 0; misses = 0; reactionTimes = [];
+                    roundTimeLeft = 180;
+                }
+                isRunning = true;
+                startOverlay.style.display = 'none';
+                statusDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+                playIcon.textContent = '⏸';
+                playText.textContent = 'Pause';
+                sfxBell();
+                if (!coach.eventType) coach.nextActionTimer = 0.7;
+            } else {
+                isRunning = false;
+                overlayTitle.textContent = 'Session Paused';
+                overlaySub.textContent = 'Resume webcam tracking or switch to the No-Cam fallback.';
+                startOverlay.style.display = 'flex';
+                statusDot.className = 'w-2 h-2 rounded-full bg-amber-400';
+                playIcon.textContent = '▶';
+                playText.textContent = 'Resume';
+            }
+        }
+
+        async function initCameraAndStart(forceFallback) {
+            getAudio();
+            camErrorMsg.classList.add('hidden');
+
+            if (!forceFallback && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({
+                        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+                        audio: false
+                    });
+                    videoEl.srcObject = stream;
+                    await videoEl.play();
+                    cameraActive = true;
+                    fallbackDemoActive = false;
+                    camBadge.textContent = 'LIVE CAM';
+                    camBadge.className = 'mono text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
+                    pipDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse';
+                    pipLabel.textContent = 'Webcam Flow';
+                    isRunning = true;
+                    startOverlay.style.display = 'none';
+                    statusDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+                    playIcon.textContent = '⏸';
+                    playText.textContent = 'Pause';
+                    sfxBell();
+                    coach.nextActionTimer = 0.85;
+                    return;
+                } catch (err) {
+                    camErrorMsg.textContent = `Camera unavailable (${err.name || 'permission denied'}). You can use the No-Cam Fallback below.`;
+                    camErrorMsg.classList.remove('hidden');
+                    if (!forceFallback) return;
+                }
+            }
+
+            // Explicit Hands-Free Demo / No-Cam Fallback
+            cameraActive = false;
+            fallbackDemoActive = true;
+            camBadge.textContent = 'FALLBACK';
+            camBadge.className = 'mono text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30';
+            pipDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+            pipLabel.textContent = 'No-Cam Fallback';
+            isRunning = true;
+            startOverlay.style.display = 'none';
+            statusDot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+            playIcon.textContent = '⏸';
+            playText.textContent = 'Pause';
+            sfxBell();
+            coach.nextActionTimer = 0.8;
+        }
+
+        // ----------------------------------------------------------------------------
+        // CANVAS SIZING
+        // ----------------------------------------------------------------------------
+        let W = 0, H = 0, unit = 1;
+        function resize() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            W = window.innerWidth;
+            H = window.innerHeight;
+            unit = Math.max(0.5, Math.min(1.4, Math.min(W / 800, H / 700)));
+            povCanvas.width = Math.round(W * dpr);
+            povCanvas.height = Math.round(H * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        pipCanvas.width = 256;
+        pipCanvas.height = 144;
+        window.addEventListener('resize', resize);
+        resize();
+
+        // ----------------------------------------------------------------------------
+        // AUDIO (Web Audio synthesis)
+        // ----------------------------------------------------------------------------
+        let muted = false;
+        let audioCtx = null;
+        function getAudio() {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return null;
+            if (!audioCtx) audioCtx = new AC();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            return audioCtx;
+        }
+
+        function tone(freq, endFreq, dur, vol, type = 'sine', delay = 0) {
+            const ac = !muted && getAudio();
+            if (!ac) return;
+            const t = ac.currentTime + delay;
+            const osc = ac.createOscillator(), gain = ac.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, t);
+            osc.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
+            gain.gain.setValueAtTime(vol, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+            osc.connect(gain).connect(ac.destination);
+            osc.start(t);
+            osc.stop(t + dur);
+        }
+
+        function noise(dur, vol, cutoff) {
+            const ac = !muted && getAudio();
+            if (!ac) return;
+            const buf = ac.createBuffer(1, Math.ceil(ac.sampleRate * dur), ac.sampleRate);
+            const data = buf.getChannelData(0);
+            for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+            const src = ac.createBufferSource(), filter = ac.createBiquadFilter(), gain = ac.createGain();
+            src.buffer = buf;
+            filter.type = 'lowpass';
+            filter.frequency.value = cutoff;
+            gain.gain.value = vol;
+            src.connect(filter).connect(gain).connect(ac.destination);
+            src.start();
+        }
+
+        function sfxBell() { [0, 0.18].forEach(d => tone(880, 860, 0.5, 0.18, 'triangle', d)); }
+        function sfxWhoosh() { noise(0.16, 0.18, 1200); }
+        function sfxMittThwack(p = 1) { noise(0.09, 0.6 * p, 2600); tone(160 * p, 55, 0.12, 0.45); }
+        function sfxMissBeep() { tone(220, 160, 0.16, 0.12, 'square'); }
+        function sfxGuardThud() { noise(0.1, 0.35, 700); tone(110, 45, 0.14, 0.4); }
+        function sfxHitTaken() { noise(0.18, 0.55, 900); tone(90, 35, 0.25, 0.55); }
+
+        // ----------------------------------------------------------------------------
+        // ACTION DISPATCH
+        // ----------------------------------------------------------------------------
+        const ACTION_LABELS = {
+            jab: 'JAB', cross: 'CROSS', lhook: 'L HOOK', rhook: 'R HOOK',
+            slipL: 'SLIP L', slipR: 'SLIP R', duck: 'DUCK', guard: 'GUARD'
+        };
+        function dispatchCameraAction(action) {
+            if (!isRunning || gestureCooldown > 0 || !ACTION_LABELS[action]) return;
+            currentGestureLabel = ACTION_LABELS[action];
+
+            if (action === 'slipL' || action === 'slipR' || action === 'duck' || action === 'guard') {
+                user.defense = action;
+                user.defenseTimer = 0.5;
+                gestureCooldown = 0.35;
+            } else {
+                user.punch = action;
+                user.punchProgress = 0;
+                user.punchHitDone = false;
+                gestureCooldown = 0.3;
+            }
+        }
+
+        function updateHUD() {
+            if (roundMode) {
+                const sec = Math.max(0, Math.ceil(roundTimeLeft));
+                hudTimer.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+            } else {
+                hudTimer.textContent = '∞';
+            }
+            hudStreak.textContent = streak;
+            const total = hits + misses;
+            hudAcc.textContent = total === 0 ? '100%' : `${Math.round((hits / total) * 100)}%`;
+            if (reactionTimes.length > 0) {
+                const avg = Math.round(reactionTimes.reduce((a, b) => a + b, 0) / reactionTimes.length);
+                hudAvg.textContent = `${avg} ms`;
+            } else {
+                hudAvg.textContent = '-- ms';
+            }
+        }
+
+        function addCallout(text, color, offsetY = 0) {
+            callouts.push({ text, color, x: W * 0.5, y: H * 0.35 + offsetY, life: 1.0, vy: -46 * unit });
+        }
+
+        function spawnDustBurst(x, y, count = 16, power = 1) {
+            for (let i = 0; i < count; i++) {
+                const ang = Math.random() * Math.PI * 2;
+                const spd = (70 + Math.random() * 240) * power * unit;
+                burstParticles.push({
+                    x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 35 * unit,
+                    r: (1.5 + Math.random() * 2.8) * unit, life: 1.0, decay: 1.9 + Math.random() * 1.4,
+                    color: Math.random() > 0.3 ? 'rgba(241,236,225,' : 'rgba(255,215,160,'
+                });
+            }
+        }
+
+        function recordHit(ms, label, color) {
+            hits++; streak++;
+            if (ms > 40 && ms < 2500) {
+                reactionTimes.push(ms);
+                if (reactionTimes.length > 25) reactionTimes.shift();
+            }
+            updateHUD();
+            addCallout(ms ? `${label} ${ms}ms` : label, color);
+        }
+
+        function recordMiss(label, color = '#f87171') {
+            misses++; streak = 0;
+            updateHUD();
+            addCallout(label, color);
+        }
+
+        // ----------------------------------------------------------------------------
+        // MULTI-LAYERED ADAPTIVE BACKGROUND + HAND/HEAD KINEMATIC TRACKER
+        // ----------------------------------------------------------------------------
+        function getModeThresholds() {
+            if (trackMode === 'precision') {
+                return { debounce: 3, minConf: 0.66, punchRadial: 0.052, punchVel: 0.42, slipDx: 0.095, duckDy: 0.095, guardDist: 0.16 };
+            }
+            if (trackMode === 'fast') {
+                return { debounce: 1, minConf: 0.46, punchRadial: 0.032, punchVel: 0.25, slipDx: 0.068, duckDy: 0.068, guardDist: 0.22 };
+            }
+            return { debounce: 2, minConf: 0.56, punchRadial: 0.042, punchVel: 0.33, slipDx: 0.082, duckDy: 0.082, guardDist: 0.19 };
+        }
+
+        function processWebcamMotion(dt) {
+            if (!cameraActive || videoEl.readyState < 2) return;
+
+            // Mirror horizontally so left/right matches the user's POV
+            procCtx.save();
+            procCtx.scale(-1, 1);
+            procCtx.drawImage(videoEl, -PROC_W, 0, PROC_W, PROC_H);
+            procCtx.restore();
+
+            const frame = procCtx.getImageData(0, 0, PROC_W, PROC_H).data;
+            const gray = new Float32Array(PROC_W * PROC_H);
+            for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
+                gray[i] = frame[p] * 0.299 + frame[p + 1] * 0.587 + frame[p + 2] * 0.114;
+            }
+
+            if (!bgModel) {
+                bgModel = new Float32Array(gray);
+                prevGray = new Float32Array(gray);
+                tracker.warmupFrames = 12;
+                return;
+            }
+
+            const fgThreshold = 20 / sensitivity;
+            const alphaBg = tracker.warmupFrames > 0 ? 0.18 : 0.012; // Fast initial adaptation, slow drift tracking
+
+            let fgCount = 0;
+            let fgSumX = 0, fgSumY = 0;
+            let minX = PROC_W, maxX = 0, minY = PROC_H, maxY = 0;
+
+            let headSumX = 0, headSumY = 0, headW = 0;
+            let lSumX = 0, lSumY = 0, lW = 0, lDiff = 0;
+            let rSumX = 0, rSumY = 0, rW = 0, rDiff = 0;
+
+            for (let y = 1; y < PROC_H - 1; y++) {
+                const ny = y / PROC_H;
+                for (let x = 1; x < PROC_W - 1; x++) {
+                    const nx = x / PROC_W;
+                    const idx = y * PROC_W + x;
+                    const g = gray[idx];
+
+                    // Adaptive background subtraction (resilient to ambient lighting shifts)
+                    const bgDelta = Math.abs(g - bgModel[idx]);
+                    const frameDelta = Math.abs(g - prevGray[idx]);
+                    const isFg = bgDelta > fgThreshold ? 1 : 0;
+                    fgMask[idx] = isFg;
+
+                    // Update background slowly only on low-motion pixels
+                    const adaptRate = isFg ? alphaBg * 0.15 : alphaBg;
+                    bgModel[idx] = bgModel[idx] * (1 - adaptRate) + g * adaptRate;
+
+                    const motionVal = Math.max(frameDelta * 0.7, bgDelta * 0.45) * sensitivity;
+                    flowHeat[idx] = Math.max(flowHeat[idx] * 0.76, Math.min(1, motionVal / 68));
+
+                    if (isFg) {
+                        fgCount++;
+                        fgSumX += nx; fgSumY += ny;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+
+                        // Upper head/shoulder zone
+                        if (ny >= 0.12 && ny <= 0.62 && nx >= 0.25 && nx <= 0.75) {
+                            const w = 1 + motionVal * 0.04;
+                            headSumX += nx * w; headSumY += ny * w; headW += w;
+                        }
+                        // Left wrist/hand cluster (mirrored user's left)
+                        if (nx < tracker.headX - 0.05 && ny >= 0.22 && ny <= 0.92) {
+                            const w = 1 + motionVal * 0.08;
+                            lSumX += nx * w; lSumY += ny * w; lW += w; lDiff += motionVal;
+                        }
+                        // Right wrist/hand cluster (mirrored user's right)
+                        if (nx > tracker.headX + 0.05 && ny >= 0.22 && ny <= 0.92) {
+                            const w = 1 + motionVal * 0.08;
+                            rSumX += nx * w; rSumY += ny * w; rW += w; rDiff += motionVal;
+                        }
+                    }
+                }
+            }
+            prevGray = gray;
+
+            if (tracker.warmupFrames > 0) {
+                tracker.warmupFrames--;
+            }
+
+            // Foreground silhouette bounding box & area
+            const area = fgCount / (PROC_W * PROC_H);
+            if (fgCount > 60) {
+                tracker.bbox.minX = lerp(tracker.bbox.minX, minX / PROC_W, 0.35);
+                tracker.bbox.maxX = lerp(tracker.bbox.maxX, maxX / PROC_W, 0.35);
+                tracker.bbox.minY = lerp(tracker.bbox.minY, minY / PROC_H, 0.35);
+                tracker.bbox.maxY = lerp(tracker.bbox.maxY, maxY / PROC_H, 0.35);
+                tracker.bbox.area = lerp(tracker.bbox.area, area, 0.25);
+            }
+
+            // Head centroid & velocity
+            tracker.prevHeadX = tracker.headX;
+            tracker.prevHeadY = tracker.headY;
+            if (headW > 12) {
+                const rawHX = headSumX / headW;
+                const rawHY = headSumY / headW;
+                const blend = clamp(smoothingAlpha * dt * 14, 0.08, 0.65);
+                tracker.headX = lerp(tracker.headX, rawHX, blend);
+                tracker.headY = lerp(tracker.headY, rawHY, blend);
+            }
+            const headVx = (tracker.headX - tracker.prevHeadX) / Math.max(dt, 0.008);
+            const headVy = (tracker.headY - tracker.prevHeadY) / Math.max(dt, 0.008);
+
+            // Auto-anchor baseline gently during calm warmup
+            if (tracker.warmupFrames === 1) {
+                tracker.baseHeadX = tracker.headX;
+                tracker.baseHeadY = tracker.headY;
+                tracker.baseArea = Math.max(0.05, tracker.bbox.area);
+            }
+
+            // Hand clusters + radial extension relative to head anchor
+            const updateHand = (hand, sumX, sumY, w, diff, sideSign) => {
+                const prevX = hand.x, prevY = hand.y;
+                if (w > 8) {
+                    const targetX = sumX / w;
+                    const targetY = sumY / w;
+                    const blend = clamp(smoothingAlpha * dt * 18, 0.12, 0.78);
+                    hand.x = lerp(hand.x, targetX, blend);
+                    hand.y = lerp(hand.y, targetY, blend);
+                }
+                hand.vx = (hand.x - prevX) / Math.max(dt, 0.008);
+                hand.vy = (hand.y - prevY) / Math.max(dt, 0.008);
+                hand.energy = lerp(hand.energy, (diff / (PROC_W * PROC_H * 0.22)) * sensitivity, 0.35);
+
+                const dxFromHead = (hand.x - tracker.headX) * sideSign;
+                const dyFromHead = (hand.y - tracker.headY) * 0.55;
+                hand.radial = Math.hypot(Math.max(0, dxFromHead), dyFromHead);
+
+                hand.trail.push({ x: hand.x, y: hand.y });
+                if (hand.trail.length > 6) hand.trail.shift();
+            };
+
+            updateHand(tracker.leftHand, lSumX, lSumY, lW, lDiff, -1);
+            updateHand(tracker.rightHand, rSumX, rSumY, rW, rDiff, 1);
+
+            // Guard proximity: both hands tucked near upper head zone
+            const lDistHead = Math.hypot(tracker.leftHand.x - tracker.headX, tracker.leftHand.y - tracker.headY);
+            const rDistHead = Math.hypot(tracker.rightHand.x - tracker.headX, tracker.rightHand.y - tracker.headY);
+            const bothHandsUp = (tracker.leftHand.y < tracker.headY + 0.18) && (tracker.rightHand.y < tracker.headY + 0.18);
+
+            // Relative head displacement (distinguishes slip/duck from whole-body zoom/squat drift)
+            const relDx = tracker.headX - tracker.baseHeadX;
+            const relDy = tracker.headY - tracker.baseHeadY;
+            const areaRatio = tracker.bbox.area / Math.max(0.05, tracker.baseArea);
+            const isWholeBodyZoom = Math.abs(areaRatio - 1.0) > 0.45 && Math.abs(relDx) < 0.04;
+
+            const cfg = getModeThresholds();
+            let detected = null;
+            let conf = 0;
+
+            if (bothHandsUp && lDistHead < cfg.guardDist && rDistHead < cfg.guardDist) {
+                detected = 'guard';
+                conf = clamp(0.65 + (cfg.guardDist - Math.max(lDistHead, rDistHead)) * 1.4, 0, 1);
+            } else if (!isWholeBodyZoom && relDy > cfg.duckDy && headVy > 0.12) {
+                detected = 'duck';
+                conf = clamp(0.5 + (relDy - cfg.duckDy) * 4.5 + headVy * 0.25, 0, 1);
+            } else if (!isWholeBodyZoom && relDx < -cfg.slipDx && headVx < -0.14) {
+                detected = 'slipL';
+                conf = clamp(0.5 + (Math.abs(relDx) - cfg.slipDx) * 4.5, 0, 1);
+            } else if (!isWholeBodyZoom && relDx > cfg.slipDx && headVx > 0.14) {
+                detected = 'slipR';
+                conf = clamp(0.5 + (relDx - cfg.slipDx) * 4.5, 0, 1);
+            } else {
+                const lSpeed = Math.hypot(tracker.leftHand.vx, tracker.leftHand.vy);
+                const rSpeed = Math.hypot(tracker.rightHand.vx, tracker.rightHand.vy);
+                const lSnap = tracker.leftHand.radial > cfg.punchRadial && (lSpeed > cfg.punchVel || tracker.leftHand.energy > 1.25);
+                const rSnap = tracker.rightHand.radial > cfg.punchRadial && (rSpeed > cfg.punchVel || tracker.rightHand.energy > 1.25);
+
+                if (lSnap && (!rSnap || lSpeed >= rSpeed * 1.12)) {
+                    const arc = Math.abs(tracker.leftHand.vy) > Math.abs(tracker.leftHand.vx) * 0.75;
+                    detected = arc ? 'lhook' : 'jab';
+                    conf = clamp(0.45 + tracker.leftHand.radial * 3.5 + lSpeed * 0.35, 0, 1);
+                } else if (rSnap) {
+                    const arc = Math.abs(tracker.rightHand.vy) > Math.abs(tracker.rightHand.vx) * 0.75;
+                    detected = arc ? 'rhook' : 'cross';
+                    conf = clamp(0.45 + tracker.rightHand.radial * 3.5 + rSpeed * 0.35, 0, 1);
+                }
+            }
+
+            // Temporal debouncing + confidence gate
+            if (detected && conf >= cfg.minConf) {
+                if (tracker.candidateAction === detected) {
+                    tracker.candidateFrames++;
+                } else {
+                    tracker.candidateAction = detected;
+                    tracker.candidateFrames = 1;
+                }
+                tracker.confidence = conf;
+                tracker.lastConfidence = conf;
+
+                if (tracker.candidateFrames >= cfg.debounce && isRunning && gestureCooldown <= 0) {
+                    dispatchCameraAction(detected);
+                    tracker.candidateAction = null;
+                    tracker.candidateFrames = 0;
+                }
+            } else {
+                tracker.candidateFrames = Math.max(0, tracker.candidateFrames - 1);
+                if (tracker.candidateFrames === 0) tracker.candidateAction = null;
+                tracker.confidence = lerp(tracker.confidence, 0, 0.25);
+            }
+
+            // Render PiP Preview + Multi-Layer Debug Overlay
+            pipCtx.drawImage(procCanvas, 0, 0, pipCanvas.width, pipCanvas.height);
+            const pw = pipCanvas.width, ph = pipCanvas.height;
+
+            if (showFlowHeat) {
+                const heatImg = pipCtx.createImageData(PROC_W, PROC_H);
+                for (let i = 0; i < flowHeat.length; i++) {
+                    const h = flowHeat[i];
+                    const fg = fgMask[i];
+                    const p = i * 4;
+                    heatImg.data[p] = Math.min(255, h * 240 + fg * 25);
+                    heatImg.data[p + 1] = Math.min(255, fg * 110 + h * 60);
+                    heatImg.data[p + 2] = Math.min(255, fg * 180);
+                    heatImg.data[p + 3] = (fg || h > 0.1) ? Math.min(165, 35 + h * 150) : 0;
+                }
+                const tmp = document.createElement('canvas');
+                tmp.width = PROC_W; tmp.height = PROC_H;
+                tmp.getContext('2d').putImageData(heatImg, 0, 0);
+                pipCtx.drawImage(tmp, 0, 0, pw, ph);
+
+                // Silhouette bounding box
+                pipCtx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
+                pipCtx.lineWidth = 1.2;
+                pipCtx.strokeRect(tracker.bbox.minX * pw, tracker.bbox.minY * ph, (tracker.bbox.maxX - tracker.bbox.minX) * pw, (tracker.bbox.maxY - tracker.bbox.minY) * ph);
+
+                // Baseline anchor cross
+                const bx = tracker.baseHeadX * pw, by = tracker.baseHeadY * ph;
+                pipCtx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
+                pipCtx.setLineDash([3, 3]);
+                pipCtx.beginPath(); pipCtx.moveTo(bx - 12, by); pipCtx.lineTo(bx + 12, by); pipCtx.moveTo(bx, by - 12); pipCtx.lineTo(bx, by + 12); pipCtx.stroke();
+                pipCtx.setLineDash([]);
+
+                // Head box + displacement vector
+                const hx = tracker.headX * pw, hy = tracker.headY * ph;
+                pipCtx.strokeStyle = '#38bdf8';
+                pipCtx.strokeRect(hx - 15, hy - 15, 30, 30);
+                pipCtx.beginPath(); pipCtx.moveTo(bx, by); pipCtx.lineTo(hx, hy); pipCtx.stroke();
+
+                // Left & Right hand velocity vectors
+                const drawHandVec = (hand, color) => {
+                    const x = hand.x * pw, y = hand.y * ph;
+                    pipCtx.fillStyle = color;
+                    pipCtx.beginPath(); pipCtx.arc(x, y, 4.5, 0, Math.PI * 2); pipCtx.fill();
+                    pipCtx.strokeStyle = color;
+                    pipCtx.lineWidth = 2;
+                    pipCtx.beginPath(); pipCtx.moveTo(x, y); pipCtx.lineTo(x + hand.vx * 18, y + hand.vy * 18); pipCtx.stroke();
+                };
+                drawHandVec(tracker.leftHand, '#f87171');
+                drawHandVec(tracker.rightHand, '#fb923c');
+
+                // Velocity & confidence bars at bottom of PiP
+                const lBar = clamp(Math.hypot(tracker.leftHand.vx, tracker.leftHand.vy) * 42, 0, 56);
+                const rBar = clamp(Math.hypot(tracker.rightHand.vx, tracker.rightHand.vy) * 42, 0, 56);
+                pipCtx.fillStyle = 'rgba(0,0,0,0.65)';
+                pipCtx.fillRect(6, ph - 14, pw - 12, 10);
+                pipCtx.fillStyle = '#f87171'; pipCtx.fillRect(10, ph - 11, lBar, 4);
+                pipCtx.fillStyle = '#fb923c'; pipCtx.fillRect(pw - 10 - rBar, ph - 11, rBar, 4);
+
+                const cPct = Math.round(tracker.lastConfidence * 100);
+                pipCtx.font = '700 9px "JetBrains Mono", monospace';
+                pipCtx.fillStyle = cPct >= 60 ? '#34d399' : '#cbd5e1';
+                pipCtx.textAlign = 'center';
+                pipCtx.fillText(`CONF ${cPct}%`, pw * 0.5, ph - 5.5);
+            }
+        }
+
+        function drawFallbackPip() {
+            pipCtx.fillStyle = '#090d14';
+            pipCtx.fillRect(0, 0, pipCanvas.width, pipCanvas.height);
+            pipCtx.strokeStyle = 'rgba(255,255,255,0.16)';
+            pipCtx.strokeRect(10, 30, 74, 96);
+            pipCtx.strokeRect(172, 30, 74, 96);
+            pipCtx.strokeStyle = 'rgba(56,189,248,0.35)';
+            pipCtx.strokeRect(89, 18, 78, 86);
+
+            const pulseX = 128 + Math.sin(elapsedTime * 2.5) * 32;
+            const pulseY = 66 + Math.cos(elapsedTime * 4.2) * 14;
+            pipCtx.fillStyle = '#fbbf24';
+            pipCtx.beginPath(); pipCtx.arc(pulseX, pulseY, 5, 0, Math.PI * 2); pipCtx.fill();
+
+            pipCtx.font = '600 10px "JetBrains Mono", monospace';
+            pipCtx.fillStyle = '#cbd5e1';
+            pipCtx.textAlign = 'center';
+            pipCtx.fillText('NO-CAM AUTO-DEMO', 128, 136);
+        }
+
+        // ----------------------------------------------------------------------------
+        // TRAINER AI & IMPACT RESOLUTION
+        // ----------------------------------------------------------------------------
+        function pickNextMitt(prev) {
+            const list = ['jab', 'cross', 'lhook', 'rhook'];
+            const filtered = prev ? list.filter(x => x !== prev) : list;
+            return filtered[Math.floor(Math.random() * filtered.length)];
+        }
+
+        function spawnNextCoachEvent() {
+            const cfg = TEMPO[tempoKey];
+            if (coach.comboQueue.length > 0) {
+                coach.eventType = 'mitt';
+                coach.mittTarget = coach.comboQueue.shift();
+                coach.eventDuration = cfg.mittWindow;
+                coach.eventTimer = cfg.mittWindow;
+                coach.eventSpawnTime = performance.now();
+                coach.eventResolved = false;
+                return;
+            }
+            const roll = Math.random();
+            if (roll < cfg.feintChance) {
+                coach.eventType = 'feint';
+                coach.feintSide = Math.random() < 0.5 ? 'left' : 'right';
+                coach.eventDuration = 0.36;
+                coach.eventTimer = 0.36;
+                coach.eventResolved = false;
+            } else if (roll < cfg.feintChance + cfg.attackChance) {
+                coach.eventType = 'attack';
+                coach.attackType = ['straight', 'hookL', 'hookR'][Math.floor(Math.random() * 3)];
+                coach.attackPhase = 'telegraph';
+                coach.eventDuration = cfg.attackTelegraph;
+                coach.eventTimer = cfg.attackTelegraph;
+                coach.eventResolved = false;
+                coach.eventSpawnTime = performance.now();
+            } else {
+                const comboLen = Math.random() < cfg.comboChance ? (Math.random() < 0.35 ? 3 : 2) : 1;
+                const first = pickNextMitt(null);
+                coach.comboQueue = [];
+                let last = first;
+                for (let i = 1; i < comboLen; i++) {
+                    const nxt = pickNextMitt(last);
+                    coach.comboQueue.push(nxt);
+                    last = nxt;
+                }
+                coach.eventType = 'mitt';
+                coach.mittTarget = first;
+                coach.eventDuration = cfg.mittWindow;
+                coach.eventTimer = cfg.mittWindow;
+                coach.eventSpawnTime = performance.now();
+                coach.eventResolved = false;
+            }
+        }
+
+        function getMittCoords(type) {
+            const cx = W * 0.5 + coach.swayX;
+            const s = unit * coach.range;
+            const shoulderY = H * 0.44 + Math.sin(coach.breathPhase) * 3 * s;
+            if (type === 'jab') return { x: cx - 78 * s, y: shoulderY - 14 * s, side: 'left', label: 'JAB' };
+            if (type === 'cross') return { x: cx + 78 * s, y: shoulderY - 12 * s, side: 'right', label: 'CROSS' };
+            if (type === 'lhook') return { x: cx + 118 * s, y: shoulderY - 30 * s, side: 'right', label: 'L HOOK' };
+            return { x: cx - 118 * s, y: shoulderY - 30 * s, side: 'left', label: 'R HOOK' };
+        }
+
+        function resolveUserPunchImpact(punchType) {
+            if (coach.eventType === 'mitt' && !coach.eventResolved) {
+                const pos = getMittCoords(coach.mittTarget);
+                if (punchType === coach.mittTarget) {
+                    coach.eventResolved = true;
+                    const rt = Math.round(performance.now() - coach.eventSpawnTime);
+                    const isPower = punchType !== 'jab';
+                    hitstop = 0.035;
+                    camShake = (isPower ? 9 : 6) * unit;
+                    impactFlash = isPower ? 0.14 : 0.09;
+                    coach.torsoRecoilVel = (isPower ? 260 : 175) * unit;
+                    coach.headRecoil = isPower ? 1 : 0.6;
+                    if (pos.side === 'left') coach.leftMittRecoil = 1.0;
+                    else coach.rightMittRecoil = 1.0;
+
+                    sfxMittThwack(isPower ? 1.08 : 0.8);
+                    spawnDustBurst(pos.x, pos.y, isPower ? 20 : 12, isPower ? 1.15 : 0.85);
+                    recordHit(rt, rt < 460 ? 'CRISP!' : 'CLEAN!', '#34d399');
+
+                    coach.eventType = null;
+                    coach.nextActionTimer = coach.comboQueue.length > 0 ? 0.16 : lerp(TEMPO[tempoKey].minGap, TEMPO[tempoKey].maxGap, Math.random());
+                } else {
+                    coach.eventResolved = true;
+                    coach.comboQueue = [];
+                    sfxMissBeep();
+                    recordMiss('WRONG MITT', '#f87171');
+                    coach.eventType = null;
+                    coach.nextActionTimer = lerp(TEMPO[tempoKey].minGap, TEMPO[tempoKey].maxGap, Math.random());
+                }
+            } else {
+                sfxWhoosh();
+            }
+        }
+
+        // ----------------------------------------------------------------------------
+        // SIMULATION STEP
+        // ----------------------------------------------------------------------------
+        function update(dt) {
+            if (hitstop > 0) { hitstop = Math.max(0, hitstop - dt); return; }
+
+            elapsedTime += dt;
+            coach.breathPhase += dt * 3.1;
+            if (gestureCooldown > 0) {
+                gestureCooldown = Math.max(0, gestureCooldown - dt);
+                if (gestureCooldown === 0) currentGestureLabel = cameraActive ? 'TRACKING' : 'AUTO';
+            }
+
+            if (cameraActive) processWebcamMotion(dt);
+            else if (fallbackDemoActive) drawFallbackPip();
+
+            for (const m of dustMotes) {
+                m.y += m.speedY * dt;
+                m.x += m.driftX * dt + Math.sin(elapsedTime + m.phase) * 0.002 * dt;
+                if (m.y < -0.05) { m.y = 0.85; m.x = Math.random(); }
+                if (m.x < 0) m.x = 1; if (m.x > 1) m.x = 0;
+            }
+
+            if (camShake > 0.15) {
+                camShakeX = (Math.random() - 0.5) * 2 * camShake;
+                camShakeY = (Math.random() - 0.5) * 2 * camShake;
+                camShake *= Math.pow(0.001, dt);
+            } else { camShake = 0; camShakeX = 0; camShakeY = 0; }
+            redFlash = Math.max(0, redFlash - dt * 2.5);
+            impactFlash = Math.max(0, impactFlash - dt * 3.2);
+
+            for (let i = burstParticles.length - 1; i >= 0; i--) {
+                const p = burstParticles[i];
+                p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 280 * unit * dt; p.life -= p.decay * dt;
+                if (p.life <= 0) burstParticles.splice(i, 1);
+            }
+            for (let i = callouts.length - 1; i >= 0; i--) {
+                const c = callouts[i];
+                c.y += c.vy * dt; c.life -= dt * 1.15;
+                if (c.life <= 0) callouts.splice(i, 1);
+            }
+
+            const acc = -160 * coach.torsoRecoil - 14 * coach.torsoRecoilVel;
+            coach.torsoRecoilVel += acc * dt;
+            coach.torsoRecoil += coach.torsoRecoilVel * dt;
+            coach.headRecoil = Math.max(0, coach.headRecoil - dt * 5);
+            coach.leftMittRecoil = Math.max(0, coach.leftMittRecoil - dt * 6.5);
+            coach.rightMittRecoil = Math.max(0, coach.rightMittRecoil - dt * 6.5);
+
+            let targetPovX = 0, targetPovY = 0, targetTilt = 0, targetGuard = 0;
+            if (user.defense === 'slipL') { targetPovX = 68 * unit; targetPovY = 18 * unit; targetTilt = -0.075; }
+            else if (user.defense === 'slipR') { targetPovX = -68 * unit; targetPovY = 18 * unit; targetTilt = 0.075; }
+            else if (user.defense === 'duck') { targetPovY = 74 * unit; }
+            else if (user.defense === 'guard') { targetGuard = 1; targetPovY = 10 * unit; }
+
+            user.povX = lerp(user.povX, targetPovX, Math.min(1, dt * 14));
+            user.povY = lerp(user.povY, targetPovY, Math.min(1, dt * 14));
+            user.povTilt = lerp(user.povTilt, targetTilt, Math.min(1, dt * 14));
+            user.guardAmt = lerp(user.guardAmt, targetGuard, Math.min(1, dt * 16));
+
+            if (user.defenseTimer > 0) {
+                user.defenseTimer -= dt;
+                if (user.defenseTimer <= 0) user.defense = null;
+            }
+
+            if (user.punch) {
+                user.punchProgress += dt / user.punchDuration;
+                if (user.punchProgress >= 0.42 && !user.punchHitDone) {
+                    user.punchHitDone = true;
+                    resolveUserPunchImpact(user.punch);
+                }
+                if (user.punchProgress >= 1) { user.punch = null; user.punchProgress = 0; }
+            }
+
+            detectedGestureEl.textContent = currentGestureLabel;
+
+            if (!isRunning) return;
+
+            // Hands-Free Demo / No-Cam Fallback autonomous motion
+            if (fallbackDemoActive && gestureCooldown <= 0 && coach.eventType && !coach.eventResolved) {
+                if (coach.eventType === 'mitt' && coach.eventTimer < coach.eventDuration * 0.58) {
+                    dispatchCameraAction(coach.mittTarget);
+                } else if (coach.eventType === 'attack' && coach.attackPhase === 'flight' && coach.eventTimer < coach.eventDuration * 0.72) {
+                    dispatchCameraAction(coach.attackType === 'straight' ? (Math.random() < 0.5 ? 'slipL' : 'slipR') : 'duck');
+                }
+            }
+
+            if (roundMode) {
+                roundTimeLeft -= dt;
+                if (roundTimeLeft <= 0) {
+                    roundTimeLeft = 0; isRunning = false; sfxBell();
+                    overlayTitle.textContent = 'Round Complete';
+                    overlaySub.textContent = `Streak ${streak} • Accuracy ${hudAcc.textContent} • Avg ${hudAvg.textContent}`;
+                    startOverlay.style.display = 'flex';
+                    statusDot.className = 'w-2 h-2 rounded-full bg-amber-400';
+                    playIcon.textContent = '▶'; playText.textContent = 'New Round';
+                    updateHUD(); return;
+                }
+                updateHUD();
+            }
+
+            const cfg = TEMPO[tempoKey];
+            coach.stepTimer -= dt;
+            if (coach.stepTimer <= 0) {
+                coach.targetRange = 1.0 + (Math.random() - 0.5) * 2 * cfg.rangeAmp;
+                coach.swayTargetX = (Math.random() - 0.5) * 44 * unit;
+                coach.stepTimer = 0.9 + Math.random() * 1.1;
+            }
+            coach.range = lerp(coach.range, coach.targetRange, Math.min(1, dt * 2.8));
+            coach.swayX = lerp(coach.swayX, coach.swayTargetX, Math.min(1, dt * 3.0));
+
+            if (coach.eventType) {
+                coach.eventTimer -= dt;
+                if (coach.eventType === 'mitt' && coach.eventTimer <= 0) {
+                    if (!coach.eventResolved) { coach.comboQueue = []; sfxMissBeep(); recordMiss('TOO SLOW', '#f87171'); }
+                    coach.eventType = null;
+                    coach.nextActionTimer = lerp(cfg.minGap, cfg.maxGap, Math.random());
+                } else if (coach.eventType === 'feint' && coach.eventTimer <= 0) {
+                    coach.eventType = null;
+                    coach.nextActionTimer = lerp(cfg.minGap * 0.65, cfg.maxGap * 0.75, Math.random());
+                } else if (coach.eventType === 'attack' && coach.eventTimer <= 0) {
+                    if (coach.attackPhase === 'telegraph') {
+                        coach.attackPhase = 'flight'; coach.eventDuration = cfg.attackFlight; coach.eventTimer = cfg.attackFlight; sfxWhoosh();
+                    } else if (coach.attackPhase === 'flight') {
+                        if (!coach.eventResolved) {
+                            coach.eventResolved = true;
+                            const d = user.defense, atk = coach.attackType;
+                            const rt = Math.round(performance.now() - coach.eventSpawnTime);
+                            const evaded = (atk === 'straight' && (d === 'slipL' || d === 'slipR')) || ((atk === 'hookL' || atk === 'hookR') && d === 'duck');
+                            if (evaded) recordHit(rt, atk === 'straight' ? 'GOOD SLIP!' : 'CLEAN DUCK!', '#38bdf8');
+                            else if (d === 'guard') { camShake = 8 * unit; sfxGuardThud(); recordHit(rt, 'GUARDED', '#fbbf24'); }
+                            else { camShake = 13 * unit; redFlash = 0.34; sfxHitTaken(); recordMiss('CLIPPED!', '#ef4444'); }
+                        }
+                        coach.attackPhase = 'recover'; coach.eventDuration = 0.24; coach.eventTimer = 0.24;
+                    } else {
+                        coach.eventType = null;
+                        coach.nextActionTimer = lerp(cfg.minGap, cfg.maxGap, Math.random());
+                    }
+                }
+            } else {
+                coach.nextActionTimer -= dt;
+                if (coach.nextActionTimer <= 0) spawnNextCoachEvent();
+            }
+        }
+
+        // ----------------------------------------------------------------------------
+        // RENDERING
+        // ----------------------------------------------------------------------------
+        function drawBackground() {
+            const horizonY = H * 0.56 + user.povY * 0.45;
+            const cx = W * 0.5 + user.povX * 0.35;
+            const wallGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+            wallGrad.addColorStop(0, '#04060a'); wallGrad.addColorStop(0.55, '#0b0f17'); wallGrad.addColorStop(1, '#121824');
+            ctx.fillStyle = wallGrad; ctx.fillRect(-60, -60, W + 120, H + 120);
+
+            const spot = ctx.createRadialGradient(cx, H * 0.08, 12, cx, horizonY * 0.88, Math.max(W, H) * 0.58);
+            spot.addColorStop(0, 'rgba(255, 244, 224, 0.16)'); spot.addColorStop(0.45, 'rgba(180, 200, 235, 0.06)'); spot.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = spot; ctx.fillRect(0, 0, W, H);
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(6, 9, 14, 0.72)';
+            [0.16, 0.84].forEach((bxRatio, idx) => {
+                const bx = W * bxRatio + user.povX * 0.18;
+                const sway = Math.sin(elapsedTime * 0.8 + idx * 2) * 3 * unit;
+                ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 2 * unit;
+                ctx.beginPath(); ctx.moveTo(bx, 0); ctx.lineTo(bx + sway, H * 0.18); ctx.stroke();
+                ctx.beginPath(); ctx.roundRect(bx + sway - 24 * unit, H * 0.18, 48 * unit, 195 * unit, 16 * unit); ctx.fill();
+            });
+            ctx.restore();
+
+            const floorGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+            floorGrad.addColorStop(0, '#161f2e'); floorGrad.addColorStop(0.35, '#0f1622'); floorGrad.addColorStop(1, '#070a10');
+            ctx.fillStyle = floorGrad; ctx.fillRect(-60, horizonY, W + 120, H - horizonY + 80);
+
+            const ropeColors = ['#dc2626', '#cbd5e1', '#2563eb'];
+            for (let i = 0; i < 3; i++) {
+                const ry = horizonY - (36 + i * 62) * unit;
+                ctx.strokeStyle = ropeColors[i]; ctx.globalAlpha = 0.28; ctx.lineWidth = 4 * unit;
+                ctx.beginPath(); ctx.moveTo(-60, ry); ctx.lineTo(W + 60, ry); ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+
+            for (const m of dustMotes) {
+                ctx.fillStyle = `rgba(255, 248, 232, ${m.alpha})`;
+                ctx.beginPath(); ctx.arc(m.x * W + user.povX * 0.25, m.y * H + user.povY * 0.25, m.r * unit, 0, Math.PI * 2); ctx.fill();
+            }
+        }
+
+        function drawFocusMitt(x, y, radius, isTarget, label, urgency, tilt = 0) {
+            ctx.save(); ctx.translate(x, y); ctx.rotate(tilt);
+            if (isTarget) {
+                const pulse = 0.6 + Math.sin(elapsedTime * 16) * 0.4;
+                ctx.strokeStyle = urgency > 0.32 ? `rgba(250, 204, 21, ${0.45 + pulse * 0.5})` : `rgba(248, 113, 113, ${0.55 + pulse * 0.45})`;
+                ctx.lineWidth = 4 * unit;
+                ctx.beginPath(); ctx.arc(0, 0, radius * (1.18 + (1 - urgency) * 0.22), 0, Math.PI * 2); ctx.stroke();
+
+                ctx.strokeStyle = urgency > 0.32 ? '#facc15' : '#ef4444'; ctx.lineWidth = 5 * unit;
+                ctx.beginPath(); ctx.arc(0, 0, radius * 1.12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp(urgency, 0, 1)); ctx.stroke();
+            }
+            const grad = ctx.createRadialGradient(-radius * 0.25, -radius * 0.3, radius * 0.1, 0, 0, radius);
+            grad.addColorStop(0, isTarget ? '#2e3848' : '#1f2633'); grad.addColorStop(0.7, '#11151d'); grad.addColorStop(1, '#07090d');
+            ctx.fillStyle = grad;
+            ctx.beginPath(); ctx.ellipse(0, 0, radius * 0.96, radius * 1.08, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = isTarget ? '#ef4444' : '#7f1d1d'; ctx.lineWidth = radius * 0.12; ctx.stroke();
+            ctx.fillStyle = isTarget ? '#facc15' : '#94a3b8';
+            ctx.beginPath(); ctx.arc(0, 0, radius * 0.28, 0, Math.PI * 2); ctx.fill();
+
+            if (isTarget && label) {
+                ctx.font = `900 ${Math.round(radius * 0.42)}px "Inter", sans-serif`; ctx.textAlign = 'center';
+                ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillText(label, 1, -radius * 1.32 + 1);
+                ctx.fillStyle = '#fef08a'; ctx.fillText(label, 0, -radius * 1.32);
+            }
+            ctx.restore();
+        }
+
+        function drawCoach() {
+            const cx = W * 0.5 + coach.swayX + user.povX * 0.55;
+            const s = unit * coach.range;
+            const breathY = Math.sin(coach.breathPhase) * 3.5 * s;
+            const recoilScale = 1 - clamp(coach.torsoRecoil * 0.0012, -0.05, 0.08);
+            const shoulderY = H * 0.44 + breathY + user.povY * 0.55;
+            const waistY = shoulderY + 185 * s;
+            const hipY = waistY + 60 * s;
+
+            ctx.save(); ctx.translate(cx, shoulderY); ctx.scale(recoilScale, recoilScale); ctx.translate(-cx, -shoulderY);
+
+            ctx.fillStyle = 'rgba(0,0,0,0.52)';
+            ctx.beginPath(); ctx.ellipse(cx, H * 0.80 + user.povY * 0.5, 118 * s, 20 * s, 0, 0, Math.PI * 2); ctx.fill();
+
+            ctx.fillStyle = '#0f141e';
+            ctx.beginPath(); ctx.moveTo(cx - 56 * s, hipY - 12 * s); ctx.lineTo(cx - 72 * s, H * 0.82); ctx.lineTo(cx - 22 * s, H * 0.82); ctx.lineTo(cx - 10 * s, hipY); ctx.closePath(); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(cx + 12 * s, hipY); ctx.lineTo(cx + 24 * s, H * 0.82); ctx.lineTo(cx + 76 * s, H * 0.82); ctx.lineTo(cx + 56 * s, hipY - 12 * s); ctx.closePath(); ctx.fill();
+
+            const torsoGrad = ctx.createLinearGradient(cx - 90 * s, shoulderY, cx + 90 * s, waistY);
+            torsoGrad.addColorStop(0, '#273244'); torsoGrad.addColorStop(0.5, '#19212e'); torsoGrad.addColorStop(1, '#0d121a');
+            ctx.fillStyle = torsoGrad;
+            ctx.beginPath();
+            ctx.moveTo(cx - 98 * s, shoulderY + 4 * s); ctx.quadraticCurveTo(cx, shoulderY - 26 * s, cx + 98 * s, shoulderY + 4 * s);
+            ctx.lineTo(cx + 70 * s, waistY + 12 * s); ctx.lineTo(cx - 70 * s, waistY + 12 * s); ctx.closePath(); ctx.fill();
+
+            const neckGrad = ctx.createLinearGradient(cx - 20 * s, 0, cx + 20 * s, 0);
+            neckGrad.addColorStop(0, '#784e38'); neckGrad.addColorStop(0.5, '#9d6a4e'); neckGrad.addColorStop(1, '#68422f');
+            ctx.fillStyle = neckGrad; ctx.fillRect(cx - 21 * s, shoulderY - 46 * s, 42 * s, 42 * s);
+
+            const headY = shoulderY - 84 * s - coach.headRecoil * 6 * s;
+            const headGrad = ctx.createRadialGradient(cx - 12 * s, headY - 16 * s, 10 * s, cx, headY, 52 * s);
+            headGrad.addColorStop(0, '#b98263'); headGrad.addColorStop(0.65, '#8f5f44'); headGrad.addColorStop(1, '#583725');
+            ctx.fillStyle = headGrad;
+            ctx.beginPath(); ctx.ellipse(cx, headY, 40 * s, 50 * s, 0, 0, Math.PI * 2); ctx.fill();
+
+            ctx.fillStyle = '#0c1018';
+            ctx.beginPath(); ctx.arc(cx, headY - 12 * s, 40 * s, Math.PI * 0.96, Math.PI * 2.04); ctx.fill();
+            ctx.fillStyle = '#e2e8f0';
+            ctx.beginPath(); ctx.ellipse(cx - 14 * s, headY - 2 * s, 5 * s, 3.2 * s, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(cx + 14 * s, headY - 2 * s, 5 * s, 3.2 * s, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#09090b';
+            ctx.beginPath(); ctx.arc(cx - 14 * s, headY - 2 * s, 2.2 * s, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(cx + 14 * s, headY - 2 * s, 2.2 * s, 0, Math.PI * 2); ctx.fill();
+
+            const leftFeintOffset = (coach.eventType === 'feint' && coach.feintSide === 'left') ? -Math.sin((coach.eventTimer / coach.eventDuration) * Math.PI) * 18 * s : 0;
+            const rightFeintOffset = (coach.eventType === 'feint' && coach.feintSide === 'right') ? Math.sin((coach.eventTimer / coach.eventDuration) * Math.PI) * 18 * s : 0;
+
+            let lMittX = cx - 78 * s + leftFeintOffset, lMittY = shoulderY - 14 * s - coach.leftMittRecoil * 14 * s;
+            let rMittX = cx + 78 * s + rightFeintOffset, rMittY = shoulderY - 12 * s - coach.rightMittRecoil * 14 * s;
+            let lTarget = false, rTarget = false, lLabel = '', rLabel = '';
+            const urgency = coach.eventDuration > 0 ? coach.eventTimer / coach.eventDuration : 0;
+
+            if (coach.eventType === 'mitt') {
+                const pos = getMittCoords(coach.mittTarget);
+                if (pos.side === 'left') { lMittX = pos.x; lMittY = pos.y; lTarget = true; lLabel = pos.label; }
+                else { rMittX = pos.x; rMittY = pos.y; rTarget = true; rLabel = pos.label; }
+            }
+
+            ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 34 * s; ctx.lineCap = 'round';
+            ctx.beginPath(); ctx.moveTo(cx - 88 * s, shoulderY + 12 * s); ctx.lineTo(lMittX, lMittY + 18 * s); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(cx + 88 * s, shoulderY + 12 * s); ctx.lineTo(rMittX, rMittY + 18 * s); ctx.stroke();
+
+            drawFocusMitt(lMittX, lMittY, (lTarget ? 48 : 38) * s * (1 - coach.leftMittRecoil * 0.12), lTarget, lLabel, urgency, -0.14);
+            drawFocusMitt(rMittX, rMittY, (rTarget ? 48 : 38) * s * (1 - coach.rightMittRecoil * 0.12), rTarget, rLabel, urgency, 0.14);
+            ctx.restore();
+        }
+
+        function drawIncomingCoachAttack() {
+            if (coach.eventType !== 'attack') return;
+            const cx = W * 0.5 + coach.swayX + user.povX * 0.4;
+            const cy = H * 0.44 + user.povY * 0.4;
+            const p = coach.eventDuration > 0 ? clamp(1 - coach.eventTimer / coach.eventDuration, 0, 1) : 0;
+            let x = cx, y = cy, r = 34 * unit, warnText = '';
+
+            if (coach.attackPhase === 'telegraph') {
+                const t = easeOutCubic(p);
+                if (coach.attackType === 'straight') { x = cx; y = cy - 18 * unit; r = lerp(34, 48, t) * unit; warnText = 'SLIP L/R'; }
+                else if (coach.attackType === 'hookL') { x = cx - lerp(80, 165, t) * unit; y = cy - 22 * unit; r = lerp(34, 52, t) * unit; warnText = 'DUCK!'; }
+                else { x = cx + lerp(80, 165, t) * unit; y = cy - 22 * unit; r = lerp(34, 52, t) * unit; warnText = 'DUCK!'; }
+                ctx.save();
+                ctx.font = `900 ${Math.round(16 * unit)}px "Inter", sans-serif`; ctx.textAlign = 'center';
+                ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillText(warnText, x + 1, y - r - 15 * unit);
+                ctx.fillStyle = '#38bdf8'; ctx.fillText(warnText, x, y - r - 16 * unit);
+                ctx.restore();
+            } else if (coach.attackPhase === 'flight') {
+                const t = easeOutExpo(p);
+                if (coach.attackType === 'straight') { x = cx + user.povX * 0.8; y = lerp(cy - 18 * unit, H * 0.48, t); r = lerp(48, 165, t) * unit; }
+                else if (coach.attackType === 'hookL') { x = lerp(cx - 165 * unit, cx + 110 * unit, t); y = lerp(cy - 22 * unit, H * 0.44, t); r = lerp(52, 150, t) * unit; }
+                else { x = lerp(cx + 165 * unit, cx - 110 * unit, t); y = lerp(cy - 22 * unit, H * 0.44, t); r = lerp(52, 150, t) * unit; }
+            } else return;
+
+            ctx.save(); ctx.translate(x, y);
+            const gGrad = ctx.createRadialGradient(-r * 0.28, -r * 0.28, r * 0.08, 0, 0, r);
+            gGrad.addColorStop(0, '#f87171'); gGrad.addColorStop(0.55, '#b91c1c'); gGrad.addColorStop(1, '#2a0606');
+            ctx.fillStyle = gGrad; ctx.beginPath(); ctx.ellipse(0, 0, r * 0.96, r * 0.88, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
+        }
+
+        function drawPOVGloves() {
+            const bobX = Math.sin(elapsedTime * 2.8) * 5 * unit;
+            const bobY = Math.cos(elapsedTime * 5.6) * 4 * unit;
+            const guardRaiseY = user.guardAmt * 185 * unit;
+            const guardInX = user.guardAmt * 105 * unit;
+
+            let lX = W * 0.24 + bobX + guardInX + user.povX * 0.35;
+            let lY = H * 0.92 + bobY - guardRaiseY + user.povY * 0.2;
+            let lScale = 1.0 + user.guardAmt * 0.14, lRot = 0.22 - user.guardAmt * 0.18;
+
+            let rX = W * 0.76 - bobX - guardInX + user.povX * 0.35;
+            let rY = H * 0.92 - bobY - guardRaiseY + user.povY * 0.2;
+            let rScale = 1.0 + user.guardAmt * 0.14, rRot = -0.22 + user.guardAmt * 0.18;
+
+            if (user.punch) {
+                const p = user.punchProgress;
+                const snap = p < 0.42 ? easeOutExpo(p / 0.42) : 1 - easeOutCubic((p - 0.42) / 0.58);
+                const target = getMittCoords(user.punch);
+                const isLeft = user.punch === 'jab' || user.punch === 'lhook';
+                if (isLeft) { lX = lerp(lX, target.x, snap); lY = lerp(lY, target.y, snap); lScale = lerp(1.0, 0.52, snap); lRot = lerp(0.22, user.punch === 'lhook' ? 0.9 : 1.35, snap); }
+                else { rX = lerp(rX, target.x, snap); rY = lerp(rY, target.y, snap); rScale = lerp(1.0, 0.52, snap); rRot = lerp(-0.22, user.punch === 'rhook' ? -0.9 : -1.35, snap); }
+            }
+
+            const renderSingleGlove = (x, y, scale, rot, isLeft) => {
+                ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(scale * unit, scale * unit);
+                ctx.fillStyle = '#0e131b'; ctx.beginPath(); ctx.roundRect(-42, 42, 84, 150, 26); ctx.fill();
+                ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.roundRect(-40, 22, 80, 26, 8); ctx.fill();
+                const gGrad = ctx.createRadialGradient(isLeft ? -16 : 16, -24, 10, 0, -10, 80);
+                gGrad.addColorStop(0, '#ef4444'); gGrad.addColorStop(0.55, '#991b1b'); gGrad.addColorStop(1, '#320808');
+                ctx.fillStyle = gGrad; ctx.beginPath(); ctx.ellipse(0, -22, 62, 56, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.restore();
+            };
+
+            renderSingleGlove(lX, lY, lScale, lRot, true);
+            renderSingleGlove(rX, rY, rScale, rRot, false);
+        }
+
+        function drawFX() {
+            for (const p of burstParticles) {
+                ctx.fillStyle = `${p.color}${Math.max(0, p.life)})`;
+                ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+            }
+            for (const c of callouts) {
+                ctx.save(); ctx.globalAlpha = Math.max(0, c.life);
+                ctx.font = `900 ${Math.round(24 * unit)}px "Inter", sans-serif`; ctx.textAlign = 'center';
+                ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillText(c.text, c.x + 2, c.y + 2);
+                ctx.fillStyle = c.color; ctx.fillText(c.text, c.x, c.y);
+                ctx.restore();
+            }
+            if (impactFlash > 0) { ctx.fillStyle = `rgba(255, 248, 232, ${impactFlash})`; ctx.fillRect(-20, -20, W + 40, H + 40); }
+            if (redFlash > 0) { ctx.fillStyle = `rgba(220, 38, 38, ${redFlash})`; ctx.fillRect(-20, -20, W + 40, H + 40); }
+        }
+
+        let lastTime = performance.now();
+        function loop(now) {
+            const dt = Math.min((now - lastTime) / 1000, 0.05);
+            lastTime = now;
+            update(dt);
+
+            ctx.save();
+            ctx.translate(W * 0.5 + camShakeX, H * 0.5 + camShakeY);
+            ctx.rotate(user.povTilt);
+            ctx.translate(-W * 0.5, -H * 0.5);
+
+            drawBackground(); drawCoach(); drawIncomingCoachAttack(); drawFX(); drawPOVGloves();
+
+            ctx.restore();
+            requestAnimationFrame(loop);
+        }
+
+        updateHUD();
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>

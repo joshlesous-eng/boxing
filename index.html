@@ -650,12 +650,12 @@
         // Thresholds: head in shoulder-widths, hands as arm straightness (0-1) and speed
         function getModeThresholds() {
             const m = {
-                precision: { ext: 0.86, extVel: 1.6, hookVel: 3.2, slip: 0.40, duck: 0.45 },
-                balanced:  { ext: 0.80, extVel: 1.2, hookVel: 2.6, slip: 0.33, duck: 0.38 },
-                fast:      { ext: 0.74, extVel: 0.8, hookVel: 2.0, slip: 0.27, duck: 0.32 }
+                precision: { ext: 0.86, hookVel: 3.2, slip: 0.40, duck: 0.45 },
+                balanced:  { ext: 0.80, hookVel: 2.6, slip: 0.33, duck: 0.38 },
+                fast:      { ext: 0.74, hookVel: 2.0, slip: 0.27, duck: 0.32 }
             }[trackMode];
             return {
-                ext: m.ext, extVel: m.extVel / sensitivity, hookVel: m.hookVel / sensitivity,
+                ext: m.ext, hookVel: m.hookVel / sensitivity,
                 slip: m.slip / sensitivity, duck: m.duck / sensitivity
             };
         }
@@ -665,25 +665,30 @@
         function updateHand(side, pt, world, ids, now, cfg, sw) {
             const h = pose.hands[side];
             const [s, e, w] = ids;
-            if (pt[w].v < 0.4) { h.t = 0; return; }
+            if (pt[w].v < 0.6) { h.t = 0; h.hist = []; h.frames = 0; return; }
             const ext = dist3(world[s], world[w]) / Math.max(0.01, dist3(world[s], world[e]) + dist3(world[e], world[w]));
             const dt = h.t ? (now - h.t) / 1000 : 0;
             if (dt > 0 && dt < 0.25) {
                 const a = smoothingAlpha;
-                const extVel = (ext - h.ext) / dt;
                 const vx = (pt[w].x - h.x) / sw / dt;
                 const vy = (pt[w].y - h.y) / sw / dt;
-                h.extVel = lerp(h.extVel || 0, extVel, a);
                 h.vx = lerp(h.vx || 0, vx, a);
                 h.vy = lerp(h.vy || 0, vy, a);
 
                 const inward = side === 'l' ? h.vx : -h.vx; // hooks travel toward the centre line
                 const atShoulderHeight = pt[w].y < pt[s].y + sw * 0.6;
+                // Recent history, so jitter alone can't count as a punch
+                h.hist = (h.hist || []).filter(p => now - p.t < 350);
+                h.hist.push({ t: now, ext, x: pt[w].x });
+                const rise = ext - Math.min(...h.hist.map(p => p.ext));
+                const sign = side === 'l' ? 1 : -1;
+                const travel = Math.max(...h.hist.map(p => (pt[w].x - p.x) * sign)) / sw;
+                h.frames = ext > cfg.ext ? (h.frames || 0) + 1 : 0;
                 if (h.armed) {
-                    if (ext < 0.75 && atShoulderHeight && inward > cfg.hookVel && inward > Math.abs(h.vy) * 1.3) {
+                    if (ext < 0.75 && atShoulderHeight && inward > cfg.hookVel && travel > 0.6 && inward > Math.abs(h.vy) * 1.3) {
                         dispatchCameraAction(side === 'l' ? 'lhook' : 'rhook');
                         h.armed = false;
-                    } else if (ext > cfg.ext && h.extVel > cfg.extVel && atShoulderHeight) {
+                    } else if (h.frames >= 2 && rise > 0.22 && atShoulderHeight) {
                         dispatchCameraAction(side === 'l' ? 'jab' : 'cross');
                         h.armed = false;
                     }

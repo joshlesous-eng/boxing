@@ -67,6 +67,11 @@
                 <button onclick="setTempo('unpredictable')" id="tempo-unpredictable" class="tempo-active rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-semibold border border-transparent cursor-pointer">Unpredictable</button>
                 <button onclick="setTempo('fight')" id="tempo-fight" class="rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer">Fight Pace</button>
             </div>
+            <div class="glass-hud rounded-xl p-0.5 flex items-center gap-0.5">
+                <button onclick="setDrill('mix')" id="drill-mix" class="tempo-active rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer">Mix</button>
+                <button onclick="setDrill('punch')" id="drill-punch" class="rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer">Punch</button>
+                <button onclick="setDrill('dodge')" id="drill-dodge" class="rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer">Dodge</button>
+            </div>
         </div>
 
         <div class="flex items-center gap-2 pointer-events-auto">
@@ -116,6 +121,9 @@
                     Your webcam tracks left/right hand extensions (Jab, Cross, Hooks), head slips, ducks, and guard. No punch or defense buttons.
                 </p>
                 <div class="flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                    <button onclick="startCoachOnly()" class="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm px-5 py-2.5 rounded-xl cursor-pointer">
+                        Coach Only (No Camera)
+                    </button>
                     <button onclick="initCameraAndStart(false)" class="w-full sm:w-auto bg-red-600 hover:bg-red-500 text-white font-bold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-lg shadow-red-900/40 cursor-pointer">
                         Enable Webcam & Start
                     </button>
@@ -363,6 +371,19 @@
             });
         }
 
+        let drill = 'mix'; // 'mix' | 'punch' | 'dodge'
+        function setDrill(d) {
+            drill = d;
+            ['mix', 'punch', 'dodge'].forEach(k => {
+                document.getElementById('drill-' + k).classList.toggle('tempo-active', k === d);
+            });
+            coach.eventType = null;
+            coach.comboQueue = [];
+            coach.nextActionTimer = 0.8;
+            user.punch = null;
+            user.defense = null;
+        }
+
         function toggleMute() {
             muted = !muted;
             muteIcon.textContent = muted ? '🔇' : '🔊';
@@ -399,7 +420,7 @@
         function togglePlay() {
             getAudio();
             if (!isRunning) {
-                if (!cameraActive && !fallbackDemoActive) {
+                if (!cameraActive && !fallbackDemoActive && !coachOnly) {
                     initCameraAndStart(false);
                     return;
                 }
@@ -416,6 +437,7 @@
                 if (!coach.eventType) coach.nextActionTimer = 0.7;
             } else {
                 isRunning = false;
+                if (window.speechSynthesis) speechSynthesis.cancel();
                 overlayTitle.textContent = 'Session Paused';
                 overlaySub.textContent = 'Resume webcam tracking or switch to the No-Cam fallback.';
                 startOverlay.style.display = 'flex';
@@ -425,7 +447,39 @@
             }
         }
 
+        let coachOnly = false;
+        const CALLS = { jab: 'jab', cross: 'cross', lhook: 'left hook', rhook: 'right hook' };
+        function say(text) {
+            if (!coachOnly || muted || !window.speechSynthesis) return;
+            speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance(text);
+            u.lang = 'en-US';
+            u.rate = 1.2;
+            speechSynthesis.speak(u);
+        }
+
+        function startCoachOnly() {
+            getAudio();
+            coachOnly = true;
+            cameraActive = false;
+            fallbackDemoActive = false;
+            if (videoEl.srcObject) {
+                videoEl.srcObject.getTracks().forEach(t => t.stop());
+                videoEl.srcObject = null;
+            }
+            document.querySelector('aside').style.display = 'none';
+            camErrorMsg.classList.add('hidden');
+            camBadge.textContent = 'COACH';
+            isRunning = false;
+            coach.eventType = null;
+            coach.comboQueue = [];
+            if (roundTimeLeft <= 0) roundTimeLeft = 180;
+            togglePlay();
+        }
+
         async function initCameraAndStart(forceFallback) {
+            coachOnly = false;
+            document.querySelector('aside').style.display = '';
             getAudio();
             camErrorMsg.classList.add('hidden');
 
@@ -629,9 +683,9 @@
         // POSE TRACKING (MediaPipe): hands = punches & blocks, head = slips & rolls
         // ----------------------------------------------------------------------------
         const MP_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-        const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+        const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
         let landmarker = null;
-        let lastVideoTime = -1, lastPoseAt = 0;
+        let lastVideoTime = -1, lastPoseAt = 0, lastFrameAt = 0, fps = 0;
 
         const pose = {
             base: null, samples: [], waitUntil: 0,
@@ -715,7 +769,7 @@
                     if (ext < 0.75 && atShoulderHeight && inward > cfg.hookVel && travel > 0.6 && inward > Math.abs(h.vy) * 1.3) {
                         dispatchCameraAction(side === 'l' ? 'lhook' : 'rhook');
                         h.armed = false;
-                    } else if (h.frames >= 2 && rise > minRise && atShoulderHeight) {
+                    } else if (h.frames >= (dt > 0.07 ? 1 : 2) && rise > minRise && atShoulderHeight) {
                         dispatchCameraAction(side === 'l' ? 'jab' : 'cross');
                         h.armed = false;
                     }
@@ -773,6 +827,8 @@
             lastVideoTime = videoEl.currentTime;
 
             const now = performance.now();
+            if (lastFrameAt) fps = lerp(fps || 15, 1000 / Math.max(1, now - lastFrameAt), 0.1);
+            lastFrameAt = now;
             const result = landmarker.detectForVideo(videoEl, now);
             const vw = videoEl.videoWidth || 640, vh = videoEl.videoHeight || 480;
             const pw = pipCanvas.width, ph = pipCanvas.height;
@@ -827,9 +883,9 @@
             if (gestureCooldown === 0) currentGestureLabel = 'TRACKING';
 
             const cfg = getModeThresholds();
-            updateDefense(pt, now, cfg);
-            updateHand('l', pt, world, [11, 13, 15], now, cfg, pose.base.sw);
-            updateHand('r', pt, world, [12, 14, 16], now, cfg, pose.base.sw);
+            if (drill !== 'punch') updateDefense(pt, now, cfg);
+            if (drill !== 'dodge') updateHand('l', pt, world, [11, 13, 15], now, cfg, pose.base.sw);
+            if (drill !== 'dodge') updateHand('r', pt, world, [12, 14, 16], now, cfg, pose.base.sw);
 
             if (showFlowHeat) {
                 const arm = h => h.t === now ? Math.round(h.ext * 100) + '%' : '--';
@@ -841,7 +897,7 @@
                 pipCtx.textAlign = 'left';
                 pipCtx.fillStyle = '#ffffff';
                 pipCtx.fillText(`ARM L ${arm(pose.hands.l)}  R ${arm(pose.hands.r)} (punch ${['l', 'r'].map(k => Math.round((pose.custom[k]?.ext ?? cfg.ext) * 100)).join('/')}%)`, 5, 15);
-                pipCtx.fillText(`HEAD x ${dx.toFixed(2)} y ${dy.toFixed(2)}`, 5, 32);
+                pipCtx.fillText(`HEAD x ${dx.toFixed(2)} y ${dy.toFixed(2)}  FPS ${Math.round(fps)}`, 5, 32);
             }
         }
 
@@ -885,7 +941,8 @@
                 coach.eventResolved = false;
                 return;
             }
-            const roll = Math.random();
+            // Punch drill forces mitts; Dodge drill forces attacks
+            const roll = drill === 'punch' ? 1 : drill === 'dodge' ? cfg.feintChance : Math.random();
             if (roll < cfg.feintChance) {
                 coach.eventType = 'feint';
                 coach.feintSide = Math.random() < 0.5 ? 'left' : 'right';
@@ -896,6 +953,7 @@
                 coach.eventType = 'attack';
                 coach.attackType = ['straight', 'hookL', 'hookR'][Math.floor(Math.random() * 3)];
                 coach.attackPhase = 'telegraph';
+                say(coach.attackType === 'straight' ? 'slip' : 'duck');
                 coach.eventDuration = cfg.attackTelegraph;
                 coach.eventTimer = cfg.attackTelegraph;
                 coach.eventResolved = false;
@@ -910,6 +968,7 @@
                     coach.comboQueue.push(nxt);
                     last = nxt;
                 }
+                say([first, ...coach.comboQueue].map(k => CALLS[k]).join(', '));
                 coach.eventType = 'mitt';
                 coach.mittTarget = first;
                 coach.eventDuration = cfg.mittWindow;
@@ -1055,7 +1114,7 @@
                 if (roundTimeLeft <= 0) {
                     roundTimeLeft = 0; isRunning = false; sfxBell();
                     overlayTitle.textContent = 'Round Complete';
-                    overlaySub.textContent = `Streak ${streak} • Accuracy ${hudAcc.textContent} • Avg ${hudAvg.textContent}`;
+                    overlaySub.textContent = coachOnly ? 'Nice work. Start another round when ready.' : `Streak ${streak} • Accuracy ${hudAcc.textContent} • Avg ${hudAvg.textContent}`;
                     startOverlay.style.display = 'flex';
                     statusDot.className = 'w-2 h-2 rounded-full bg-amber-400';
                     playIcon.textContent = '▶'; playText.textContent = 'New Round';
@@ -1077,7 +1136,7 @@
             if (coach.eventType) {
                 coach.eventTimer -= dt;
                 if (coach.eventType === 'mitt' && coach.eventTimer <= 0) {
-                    if (!coach.eventResolved) { coach.comboQueue = []; sfxMissBeep(); recordMiss('TOO SLOW', '#f87171'); }
+                    if (!coach.eventResolved && !coachOnly) { coach.comboQueue = []; sfxMissBeep(); recordMiss('TOO SLOW', '#f87171'); }
                     coach.eventType = null;
                     coach.nextActionTimer = lerp(cfg.minGap, cfg.maxGap, Math.random());
                 } else if (coach.eventType === 'feint' && coach.eventTimer <= 0) {
@@ -1087,7 +1146,7 @@
                     if (coach.attackPhase === 'telegraph') {
                         coach.attackPhase = 'flight'; coach.eventDuration = cfg.attackFlight; coach.eventTimer = cfg.attackFlight; sfxWhoosh();
                     } else if (coach.attackPhase === 'flight') {
-                        if (!coach.eventResolved) {
+                        if (!coach.eventResolved && !coachOnly) {
                             coach.eventResolved = true;
                             const d = user.defense, atk = coach.attackType;
                             const rt = Math.round(performance.now() - coach.eventSpawnTime);

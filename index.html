@@ -384,12 +384,13 @@
         }
 
         function calibrateBaseline() {
-            tracker.baseHeadX = tracker.headX;
-            tracker.baseHeadY = tracker.headY;
-            tracker.baseArea = Math.max(0.05, tracker.bbox.area);
-            tracker.candidateAction = null;
-            tracker.candidateFrames = 0;
-            addCallout('BASELINE CALIBRATED', '#38bdf8', -30 * unit);
+            pose.base = null;
+            pose.samples = [];
+            pose.waitUntil = performance.now() + 3000;
+            coach.eventType = null;
+            coach.comboQueue = [];
+            coach.nextActionTimer = 5;
+            addCallout('STEP BACK & HOLD STILL', '#38bdf8', -30 * unit);
         }
 
         function togglePlay() {
@@ -433,6 +434,16 @@
                     });
                     videoEl.srcObject = stream;
                     await videoEl.play();
+                    try {
+                        camBadge.textContent = 'LOADING';
+                        await loadTracker();
+                    } catch (e) {
+                        stream.getTracks().forEach(t => t.stop());
+                        camBadge.textContent = 'INIT';
+                        camErrorMsg.textContent = 'Tracker failed to load. Check your internet and try again.';
+                        camErrorMsg.classList.remove('hidden');
+                        return;
+                    }
                     cameraActive = true;
                     fallbackDemoActive = false;
                     camBadge.textContent = 'LIVE CAM';
@@ -445,7 +456,7 @@
                     playIcon.textContent = '⏸';
                     playText.textContent = 'Pause';
                     sfxBell();
-                    coach.nextActionTimer = 0.85;
+                    calibrateBaseline();
                     return;
                 } catch (err) {
                     camErrorMsg.textContent = `Camera unavailable (${err.name || 'permission denied'}). You can use the No-Cam Fallback below.`;
@@ -612,288 +623,171 @@
         }
 
         // ----------------------------------------------------------------------------
-        // MULTI-LAYERED ADAPTIVE BACKGROUND + HAND/HEAD KINEMATIC TRACKER
+        // POSE TRACKING (MediaPipe): hands = punches & blocks, head = slips & rolls
         // ----------------------------------------------------------------------------
-        function getModeThresholds() {
-            if (trackMode === 'precision') {
-                return { debounce: 3, minConf: 0.66, punchRadial: 0.052, punchVel: 0.42, slipDx: 0.095, duckDy: 0.095, guardDist: 0.16 };
-            }
-            if (trackMode === 'fast') {
-                return { debounce: 1, minConf: 0.46, punchRadial: 0.032, punchVel: 0.25, slipDx: 0.068, duckDy: 0.068, guardDist: 0.22 };
-            }
-            return { debounce: 2, minConf: 0.56, punchRadial: 0.042, punchVel: 0.33, slipDx: 0.082, duckDy: 0.082, guardDist: 0.19 };
+        const MP_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+        const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+        let landmarker = null;
+        let lastVideoTime = -1, lastPoseAt = 0;
+
+        const pose = {
+            base: null, samples: [], waitUntil: 0,
+            hands: { l: { armed: true }, r: { armed: true } },
+            headState: 'center', stateSince: 0, lowMin: 0, lowMax: 0, rolled: false
+        };
+
+        async function loadTracker() {
+            if (landmarker) return;
+            const mp = await import(MP_BASE + '/vision_bundle.mjs');
+            const files = await mp.FilesetResolver.forVisionTasks(MP_BASE + '/wasm');
+            landmarker = await mp.PoseLandmarker.createFromOptions(files, {
+                baseOptions: { modelAssetPath: MP_MODEL, delegate: 'GPU' },
+                runningMode: 'VIDEO',
+                numPoses: 1
+            });
         }
 
-        function processWebcamMotion(dt) {
-            if (!cameraActive || videoEl.readyState < 2) return;
-
-            // Mirror horizontally so left/right matches the user's POV
-            procCtx.save();
-            procCtx.scale(-1, 1);
-            procCtx.drawImage(videoEl, -PROC_W, 0, PROC_W, PROC_H);
-            procCtx.restore();
-
-            const frame = procCtx.getImageData(0, 0, PROC_W, PROC_H).data;
-            const gray = new Float32Array(PROC_W * PROC_H);
-            for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
-                gray[i] = frame[p] * 0.299 + frame[p + 1] * 0.587 + frame[p + 2] * 0.114;
-            }
-
-            if (!bgModel) {
-                bgModel = new Float32Array(gray);
-                prevGray = new Float32Array(gray);
-                tracker.warmupFrames = 12;
-                return;
-            }
-
-            const fgThreshold = 20 / sensitivity;
-            const alphaBg = tracker.warmupFrames > 0 ? 0.18 : 0.012; // Fast initial adaptation, slow drift tracking
-
-            let fgCount = 0;
-            let fgSumX = 0, fgSumY = 0;
-            let minX = PROC_W, maxX = 0, minY = PROC_H, maxY = 0;
-
-            let headSumX = 0, headSumY = 0, headW = 0;
-            let lSumX = 0, lSumY = 0, lW = 0, lDiff = 0;
-            let rSumX = 0, rSumY = 0, rW = 0, rDiff = 0;
-
-            for (let y = 1; y < PROC_H - 1; y++) {
-                const ny = y / PROC_H;
-                for (let x = 1; x < PROC_W - 1; x++) {
-                    const nx = x / PROC_W;
-                    const idx = y * PROC_W + x;
-                    const g = gray[idx];
-
-                    // Adaptive background subtraction (resilient to ambient lighting shifts)
-                    const bgDelta = Math.abs(g - bgModel[idx]);
-                    const frameDelta = Math.abs(g - prevGray[idx]);
-                    const isFg = bgDelta > fgThreshold ? 1 : 0;
-                    fgMask[idx] = isFg;
-
-                    // Update background slowly only on low-motion pixels
-                    const adaptRate = isFg ? alphaBg * 0.15 : alphaBg;
-                    bgModel[idx] = bgModel[idx] * (1 - adaptRate) + g * adaptRate;
-
-                    const motionVal = Math.max(frameDelta * 0.7, bgDelta * 0.45) * sensitivity;
-                    flowHeat[idx] = Math.max(flowHeat[idx] * 0.76, Math.min(1, motionVal / 68));
-
-                    if (isFg) {
-                        fgCount++;
-                        fgSumX += nx; fgSumY += ny;
-                        if (x < minX) minX = x;
-                        if (x > maxX) maxX = x;
-                        if (y < minY) minY = y;
-                        if (y > maxY) maxY = y;
-
-                        // Upper head/shoulder zone
-                        if (ny >= 0.12 && ny <= 0.62 && nx >= 0.25 && nx <= 0.75) {
-                            const w = 1 + motionVal * 0.04;
-                            headSumX += nx * w; headSumY += ny * w; headW += w;
-                        }
-                        // Left wrist/hand cluster (mirrored user's left)
-                        if (nx < tracker.headX - 0.05 && ny >= 0.22 && ny <= 0.92) {
-                            const w = 1 + motionVal * 0.08;
-                            lSumX += nx * w; lSumY += ny * w; lW += w; lDiff += motionVal;
-                        }
-                        // Right wrist/hand cluster (mirrored user's right)
-                        if (nx > tracker.headX + 0.05 && ny >= 0.22 && ny <= 0.92) {
-                            const w = 1 + motionVal * 0.08;
-                            rSumX += nx * w; rSumY += ny * w; rW += w; rDiff += motionVal;
-                        }
-                    }
-                }
-            }
-            prevGray = gray;
-
-            if (tracker.warmupFrames > 0) {
-                tracker.warmupFrames--;
-            }
-
-            // Foreground silhouette bounding box & area
-            const area = fgCount / (PROC_W * PROC_H);
-            if (fgCount > 60) {
-                tracker.bbox.minX = lerp(tracker.bbox.minX, minX / PROC_W, 0.35);
-                tracker.bbox.maxX = lerp(tracker.bbox.maxX, maxX / PROC_W, 0.35);
-                tracker.bbox.minY = lerp(tracker.bbox.minY, minY / PROC_H, 0.35);
-                tracker.bbox.maxY = lerp(tracker.bbox.maxY, maxY / PROC_H, 0.35);
-                tracker.bbox.area = lerp(tracker.bbox.area, area, 0.25);
-            }
-
-            // Head centroid & velocity
-            tracker.prevHeadX = tracker.headX;
-            tracker.prevHeadY = tracker.headY;
-            if (headW > 12) {
-                const rawHX = headSumX / headW;
-                const rawHY = headSumY / headW;
-                const blend = clamp(smoothingAlpha * dt * 14, 0.08, 0.65);
-                tracker.headX = lerp(tracker.headX, rawHX, blend);
-                tracker.headY = lerp(tracker.headY, rawHY, blend);
-            }
-            const headVx = (tracker.headX - tracker.prevHeadX) / Math.max(dt, 0.008);
-            const headVy = (tracker.headY - tracker.prevHeadY) / Math.max(dt, 0.008);
-
-            // Auto-anchor baseline gently during calm warmup
-            if (tracker.warmupFrames === 1) {
-                tracker.baseHeadX = tracker.headX;
-                tracker.baseHeadY = tracker.headY;
-                tracker.baseArea = Math.max(0.05, tracker.bbox.area);
-            }
-
-            // Hand clusters + radial extension relative to head anchor
-            const updateHand = (hand, sumX, sumY, w, diff, sideSign) => {
-                const prevX = hand.x, prevY = hand.y;
-                if (w > 8) {
-                    const targetX = sumX / w;
-                    const targetY = sumY / w;
-                    const blend = clamp(smoothingAlpha * dt * 18, 0.12, 0.78);
-                    hand.x = lerp(hand.x, targetX, blend);
-                    hand.y = lerp(hand.y, targetY, blend);
-                }
-                hand.vx = (hand.x - prevX) / Math.max(dt, 0.008);
-                hand.vy = (hand.y - prevY) / Math.max(dt, 0.008);
-                hand.energy = lerp(hand.energy, (diff / (PROC_W * PROC_H * 0.22)) * sensitivity, 0.35);
-
-                const dxFromHead = (hand.x - tracker.headX) * sideSign;
-                const dyFromHead = (hand.y - tracker.headY) * 0.55;
-                hand.radial = Math.hypot(Math.max(0, dxFromHead), dyFromHead);
-
-                hand.trail.push({ x: hand.x, y: hand.y });
-                if (hand.trail.length > 6) hand.trail.shift();
+        // Thresholds: head in shoulder-widths, hands as arm straightness (0-1) and speed
+        function getModeThresholds() {
+            const m = {
+                precision: { ext: 0.86, extVel: 1.6, hookVel: 3.2, slip: 0.40, duck: 0.45 },
+                balanced:  { ext: 0.80, extVel: 1.2, hookVel: 2.6, slip: 0.33, duck: 0.38 },
+                fast:      { ext: 0.74, extVel: 0.8, hookVel: 2.0, slip: 0.27, duck: 0.32 }
+            }[trackMode];
+            return {
+                ext: m.ext, extVel: m.extVel / sensitivity, hookVel: m.hookVel / sensitivity,
+                slip: m.slip / sensitivity, duck: m.duck / sensitivity
             };
+        }
 
-            updateHand(tracker.leftHand, lSumX, lSumY, lW, lDiff, -1);
-            updateHand(tracker.rightHand, rSumX, rSumY, rW, rDiff, 1);
+        const dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-            // Guard proximity: both hands tucked near upper head zone
-            const lDistHead = Math.hypot(tracker.leftHand.x - tracker.headX, tracker.leftHand.y - tracker.headY);
-            const rDistHead = Math.hypot(tracker.rightHand.x - tracker.headX, tracker.rightHand.y - tracker.headY);
-            const bothHandsUp = (tracker.leftHand.y < tracker.headY + 0.18) && (tracker.rightHand.y < tracker.headY + 0.18);
+        function updateHand(side, pt, world, ids, now, cfg, sw) {
+            const h = pose.hands[side];
+            const [s, e, w] = ids;
+            if (pt[w].v < 0.4) { h.t = 0; return; }
+            const ext = dist3(world[s], world[w]) / Math.max(0.01, dist3(world[s], world[e]) + dist3(world[e], world[w]));
+            const dt = h.t ? (now - h.t) / 1000 : 0;
+            if (dt > 0 && dt < 0.25) {
+                const a = smoothingAlpha;
+                const extVel = (ext - h.ext) / dt;
+                const vx = (pt[w].x - h.x) / sw / dt;
+                const vy = (pt[w].y - h.y) / sw / dt;
+                h.extVel = lerp(h.extVel || 0, extVel, a);
+                h.vx = lerp(h.vx || 0, vx, a);
+                h.vy = lerp(h.vy || 0, vy, a);
 
-            // Relative head displacement (distinguishes slip/duck from whole-body zoom/squat drift)
-            const relDx = tracker.headX - tracker.baseHeadX;
-            const relDy = tracker.headY - tracker.baseHeadY;
-            const areaRatio = tracker.bbox.area / Math.max(0.05, tracker.baseArea);
-            const isWholeBodyZoom = Math.abs(areaRatio - 1.0) > 0.45 && Math.abs(relDx) < 0.04;
-
-            const cfg = getModeThresholds();
-            let detected = null;
-            let conf = 0;
-
-            if (bothHandsUp && lDistHead < cfg.guardDist && rDistHead < cfg.guardDist) {
-                detected = 'guard';
-                conf = clamp(0.65 + (cfg.guardDist - Math.max(lDistHead, rDistHead)) * 1.4, 0, 1);
-            } else if (!isWholeBodyZoom && relDy > cfg.duckDy && headVy > 0.12) {
-                detected = 'duck';
-                conf = clamp(0.5 + (relDy - cfg.duckDy) * 4.5 + headVy * 0.25, 0, 1);
-            } else if (!isWholeBodyZoom && relDx < -cfg.slipDx && headVx < -0.14) {
-                detected = 'slipL';
-                conf = clamp(0.5 + (Math.abs(relDx) - cfg.slipDx) * 4.5, 0, 1);
-            } else if (!isWholeBodyZoom && relDx > cfg.slipDx && headVx > 0.14) {
-                detected = 'slipR';
-                conf = clamp(0.5 + (relDx - cfg.slipDx) * 4.5, 0, 1);
-            } else {
-                const lSpeed = Math.hypot(tracker.leftHand.vx, tracker.leftHand.vy);
-                const rSpeed = Math.hypot(tracker.rightHand.vx, tracker.rightHand.vy);
-                const lSnap = tracker.leftHand.radial > cfg.punchRadial && (lSpeed > cfg.punchVel || tracker.leftHand.energy > 1.25);
-                const rSnap = tracker.rightHand.radial > cfg.punchRadial && (rSpeed > cfg.punchVel || tracker.rightHand.energy > 1.25);
-
-                if (lSnap && (!rSnap || lSpeed >= rSpeed * 1.12)) {
-                    const arc = Math.abs(tracker.leftHand.vy) > Math.abs(tracker.leftHand.vx) * 0.75;
-                    detected = arc ? 'lhook' : 'jab';
-                    conf = clamp(0.45 + tracker.leftHand.radial * 3.5 + lSpeed * 0.35, 0, 1);
-                } else if (rSnap) {
-                    const arc = Math.abs(tracker.rightHand.vy) > Math.abs(tracker.rightHand.vx) * 0.75;
-                    detected = arc ? 'rhook' : 'cross';
-                    conf = clamp(0.45 + tracker.rightHand.radial * 3.5 + rSpeed * 0.35, 0, 1);
+                const inward = side === 'l' ? h.vx : -h.vx; // hooks travel toward the centre line
+                const atShoulderHeight = pt[w].y < pt[s].y + sw * 0.6;
+                if (h.armed) {
+                    if (ext < 0.75 && atShoulderHeight && inward > cfg.hookVel && inward > Math.abs(h.vy) * 1.3) {
+                        dispatchCameraAction(side === 'l' ? 'lhook' : 'rhook');
+                        h.armed = false;
+                    } else if (ext > cfg.ext && h.extVel > cfg.extVel && atShoulderHeight) {
+                        dispatchCameraAction(side === 'l' ? 'jab' : 'cross');
+                        h.armed = false;
+                    }
+                } else if (ext < cfg.ext - 0.12 && Math.abs(h.vx) < cfg.hookVel * 0.4) {
+                    h.armed = true; // hand has come back
                 }
             }
+            h.ext = ext; h.x = pt[w].x; h.y = pt[w].y; h.t = now;
+        }
 
-            // Temporal debouncing + confidence gate
-            if (detected && conf >= cfg.minConf) {
-                if (tracker.candidateAction === detected) {
-                    tracker.candidateFrames++;
-                } else {
-                    tracker.candidateAction = detected;
-                    tracker.candidateFrames = 1;
-                }
-                tracker.confidence = conf;
-                tracker.lastConfidence = conf;
+        function setDefense(action, label) {
+            if (!isRunning) return;
+            user.defense = action;
+            user.defenseTimer = 0.35;
+            currentGestureLabel = label;
+            gestureCooldown = Math.max(gestureCooldown, 0.05);
+        }
 
-                if (tracker.candidateFrames >= cfg.debounce && isRunning && gestureCooldown <= 0) {
-                    dispatchCameraAction(detected);
-                    tracker.candidateAction = null;
-                    tracker.candidateFrames = 0;
-                }
-            } else {
-                tracker.candidateFrames = Math.max(0, tracker.candidateFrames - 1);
-                if (tracker.candidateFrames === 0) tracker.candidateAction = null;
-                tracker.confidence = lerp(tracker.confidence, 0, 0.25);
+        function updateDefense(pt, now, cfg) {
+            const b = pose.base;
+            const dx = (pt[0].x - b.x) / b.sw;
+            const dy = (pt[0].y - b.y) / b.sw;
+            const state = dy > cfg.duck ? 'low' : dx < -cfg.slip ? 'slipL' : dx > cfg.slip ? 'slipR' : 'center';
+
+            if (state !== pose.headState) {
+                pose.headState = state;
+                pose.stateSince = now;
+                pose.lowMin = pose.lowMax = dx;
+                pose.rolled = false;
+            }
+            if (state === 'low') {
+                // A roll is a dip that also travels sideways
+                pose.lowMin = Math.min(pose.lowMin, dx);
+                pose.lowMax = Math.max(pose.lowMax, dx);
+                if (pose.lowMax - pose.lowMin > cfg.slip * 1.3) pose.rolled = true;
             }
 
-            // Render PiP Preview + Multi-Layer Debug Overlay
-            pipCtx.drawImage(procCanvas, 0, 0, pipCanvas.width, pipCanvas.height);
+            const guard = [15, 16].every(w =>
+                pt[w].v > 0.4 &&
+                Math.hypot(pt[w].x - pt[0].x, pt[w].y - pt[0].y) < b.sw * 0.85 &&
+                pt[w].y < (pt[11].y + pt[12].y) / 2);
+
+            // Head movement wins over guard. Staying off-centre stops counting after 1.2s.
+            if (state !== 'center' && now - pose.stateSince < 1200) {
+                if (state === 'low') setDefense('duck', pose.rolled ? 'ROLL' : 'DUCK');
+                else setDefense(state, state === 'slipL' ? 'SLIP L' : 'SLIP R');
+            } else if (guard) {
+                setDefense('guard', 'GUARD');
+            }
+        }
+
+        function processWebcamMotion() {
+            if (!cameraActive || !landmarker || videoEl.readyState < 2) return;
+            if (videoEl.currentTime === lastVideoTime) return;
+            lastVideoTime = videoEl.currentTime;
+
+            const now = performance.now();
+            const result = landmarker.detectForVideo(videoEl, now);
+            const vw = videoEl.videoWidth || 640, vh = videoEl.videoHeight || 480;
             const pw = pipCanvas.width, ph = pipCanvas.height;
 
-            if (showFlowHeat) {
-                const heatImg = pipCtx.createImageData(PROC_W, PROC_H);
-                for (let i = 0; i < flowHeat.length; i++) {
-                    const h = flowHeat[i];
-                    const fg = fgMask[i];
-                    const p = i * 4;
-                    heatImg.data[p] = Math.min(255, h * 240 + fg * 25);
-                    heatImg.data[p + 1] = Math.min(255, fg * 110 + h * 60);
-                    heatImg.data[p + 2] = Math.min(255, fg * 180);
-                    heatImg.data[p + 3] = (fg || h > 0.1) ? Math.min(165, 35 + h * 150) : 0;
-                }
-                const tmp = document.createElement('canvas');
-                tmp.width = PROC_W; tmp.height = PROC_H;
-                tmp.getContext('2d').putImageData(heatImg, 0, 0);
-                pipCtx.drawImage(tmp, 0, 0, pw, ph);
+            pipCtx.save();
+            pipCtx.scale(-1, 1);
+            pipCtx.drawImage(videoEl, -pw, 0, pw, ph);
+            pipCtx.restore();
 
-                // Silhouette bounding box
-                pipCtx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
-                pipCtx.lineWidth = 1.2;
-                pipCtx.strokeRect(tracker.bbox.minX * pw, tracker.bbox.minY * ph, (tracker.bbox.maxX - tracker.bbox.minX) * pw, (tracker.bbox.maxY - tracker.bbox.minY) * ph);
-
-                // Baseline anchor cross
-                const bx = tracker.baseHeadX * pw, by = tracker.baseHeadY * ph;
-                pipCtx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
-                pipCtx.setLineDash([3, 3]);
-                pipCtx.beginPath(); pipCtx.moveTo(bx - 12, by); pipCtx.lineTo(bx + 12, by); pipCtx.moveTo(bx, by - 12); pipCtx.lineTo(bx, by + 12); pipCtx.stroke();
-                pipCtx.setLineDash([]);
-
-                // Head box + displacement vector
-                const hx = tracker.headX * pw, hy = tracker.headY * ph;
-                pipCtx.strokeStyle = '#38bdf8';
-                pipCtx.strokeRect(hx - 15, hy - 15, 30, 30);
-                pipCtx.beginPath(); pipCtx.moveTo(bx, by); pipCtx.lineTo(hx, hy); pipCtx.stroke();
-
-                // Left & Right hand velocity vectors
-                const drawHandVec = (hand, color) => {
-                    const x = hand.x * pw, y = hand.y * ph;
-                    pipCtx.fillStyle = color;
-                    pipCtx.beginPath(); pipCtx.arc(x, y, 4.5, 0, Math.PI * 2); pipCtx.fill();
-                    pipCtx.strokeStyle = color;
-                    pipCtx.lineWidth = 2;
-                    pipCtx.beginPath(); pipCtx.moveTo(x, y); pipCtx.lineTo(x + hand.vx * 18, y + hand.vy * 18); pipCtx.stroke();
-                };
-                drawHandVec(tracker.leftHand, '#f87171');
-                drawHandVec(tracker.rightHand, '#fb923c');
-
-                // Velocity & confidence bars at bottom of PiP
-                const lBar = clamp(Math.hypot(tracker.leftHand.vx, tracker.leftHand.vy) * 42, 0, 56);
-                const rBar = clamp(Math.hypot(tracker.rightHand.vx, tracker.rightHand.vy) * 42, 0, 56);
-                pipCtx.fillStyle = 'rgba(0,0,0,0.65)';
-                pipCtx.fillRect(6, ph - 14, pw - 12, 10);
-                pipCtx.fillStyle = '#f87171'; pipCtx.fillRect(10, ph - 11, lBar, 4);
-                pipCtx.fillStyle = '#fb923c'; pipCtx.fillRect(pw - 10 - rBar, ph - 11, rBar, 4);
-
-                const cPct = Math.round(tracker.lastConfidence * 100);
-                pipCtx.font = '700 9px "JetBrains Mono", monospace';
-                pipCtx.fillStyle = cPct >= 60 ? '#34d399' : '#cbd5e1';
-                pipCtx.textAlign = 'center';
-                pipCtx.fillText(`CONF ${cPct}%`, pw * 0.5, ph - 5.5);
+            const lm = result.landmarks && result.landmarks[0];
+            const world = result.worldLandmarks && result.worldLandmarks[0];
+            // Mirrored pixel coordinates; MediaPipe "left" is the user's own left
+            const pt = lm && lm.map(p => ({ x: (1 - p.x) * vw, y: p.y * vh, v: p.visibility ?? 1 }));
+            if (!pt || !world || [0, 11, 12].some(i => pt[i].v < 0.5)) {
+                if (now - lastPoseAt > 500) currentGestureLabel = 'NO BODY';
+                return;
             }
+            lastPoseAt = now;
+            const sw = Math.max(20, Math.hypot(pt[11].x - pt[12].x, pt[11].y - pt[12].y));
+
+            if (showFlowHeat) {
+                [[0, '#38bdf8'], [11, '#34d399'], [12, '#34d399'], [15, '#f87171'], [16, '#fb923c']].forEach(([i, color]) => {
+                    pipCtx.fillStyle = color;
+                    pipCtx.beginPath();
+                    pipCtx.arc(pt[i].x / vw * pw, pt[i].y / vh * ph, 5, 0, Math.PI * 2);
+                    pipCtx.fill();
+                });
+            }
+
+            if (!pose.base) {
+                if (now < pose.waitUntil) { currentGestureLabel = 'GET SET'; return; }
+                currentGestureLabel = 'HOLD STILL';
+                pose.samples.push({ x: pt[0].x, y: pt[0].y, sw });
+                if (pose.samples.length >= 20) {
+                    const avg = k => pose.samples.reduce((t, s) => t + s[k], 0) / pose.samples.length;
+                    pose.base = { x: avg('x'), y: avg('y'), sw: avg('sw') };
+                    currentGestureLabel = 'TRACKING';
+                    addCallout('BASELINE SET', '#38bdf8', -30 * unit);
+                }
+                return;
+            }
+            if (gestureCooldown === 0) currentGestureLabel = 'TRACKING';
+
+            const cfg = getModeThresholds();
+            updateDefense(pt, now, cfg);
+            updateHand('l', pt, world, [11, 13, 15], now, cfg, pose.base.sw);
+            updateHand('r', pt, world, [12, 14, 16], now, cfg, pose.base.sw);
         }
 
         function drawFallbackPip() {
@@ -1027,7 +921,7 @@
                 if (gestureCooldown === 0) currentGestureLabel = cameraActive ? 'TRACKING' : 'AUTO';
             }
 
-            if (cameraActive) processWebcamMotion(dt);
+            if (cameraActive) processWebcamMotion();
             else if (fallbackDemoActive) drawFallbackPip();
 
             for (const m of dustMotes) {
